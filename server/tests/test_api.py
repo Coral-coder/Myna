@@ -2187,3 +2187,40 @@ def test_omi_mode_sets_up_parakeet_on_cpu_and_lean(stt):
     assert config.stt_model == "sherpa:parakeet-v3" and config.stt_device == "cpu"
     assert config.simple_mode is True
     assert "Omi mode: ON" in client.get("/browse/models", headers=AUTH).text
+
+
+def test_omi_stt_websocket_transcribes_for_the_omi_app(stt):
+    """The official Omi app can stream PCM to /stt/<secret> and get segments
+    back, transcribed by this server; the lines also land in the store."""
+    app = create_app(Config(token="secret-token"), stt, FakeWriter())
+    app.state.save_config = False
+    client = TestClient(app)
+
+    t = np.arange(16000, dtype=np.float32)
+    speech = (0.1 * np.sin(2 * np.pi * 220 * t / 16000.0))
+    speech_pcm = (np.clip(speech, -1, 1) * 32767).astype("<i2").tobytes()
+    silence_pcm = np.zeros(int(16000 * 0.9), dtype="<i2").tobytes()
+
+    with client.websocket_connect("/stt/secret-token") as ws:
+        ws.send_bytes(speech_pcm)
+        ws.send_bytes(silence_pcm)
+        msg = ws.receive_json()
+        assert "segments" in msg and isinstance(msg["segments"], list) and msg["segments"]
+        seg = msg["segments"][0]
+        assert seg["text"] and seg["speaker"] == "SPEAKER_00" and seg["end"] >= seg["start"]
+        ws.send_text('{"type": "CloseStream"}')
+
+    # The line was also saved into this server's own transcript.
+    saved = app.state.store.browse("utterance", limit=10)
+    assert any(u.get("engine") == "parakeet" and u.get("context") == "omi" for u in saved)
+
+
+def test_omi_stt_websocket_rejects_a_bad_secret(stt):
+    from starlette.websockets import WebSocketDisconnect as WSD
+
+    client = TestClient(create_app(Config(token="secret-token"), stt, FakeWriter()))
+    try:
+        with client.websocket_connect("/stt/wrong-secret"):
+            raise AssertionError("should have been rejected")
+    except WSD:
+        pass

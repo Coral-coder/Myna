@@ -91,6 +91,10 @@ class Config:
     # MCP servers Lumi can borrow tools from. Each: {name, command, args, env, cwd}.
     # Adding one is the opt-in; it runs that program on this machine.
     mcp_servers: list = field(default_factory=list)
+    # Secret for the Omi custom-STT WebSocket (wss://<host>/stt/<secret>), so the
+    # official Omi app can transcribe through this server. Empty = use the
+    # server's own token.
+    omi_stt_secret: str = ""
     # Tell speakers apart on each clip (pyannote + WeSpeaker, on the processor).
     # Independent of simple mode — the lean layers are the recognizer panel and
     # the extra writing-model roles, not this.

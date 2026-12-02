@@ -506,8 +506,9 @@ def _simple_banner(config) -> str:
         '<div class="dim" style="margin:4px 0 8px">Set the server up like a self-hosted Omi server: transcribe here '
         'with <b>Parakeet</b> (NVIDIA, what Omi runs) on the <b>processor</b>, lean layers, and the graphics card left '
         'free for the writing model. Fast and simple. One tap sets the recognizer, device and layers for you.</div>'
-        f'<form method="post" action="/browse/omi" style="margin:0 0 4px">'
+        f'<form method="post" action="/browse/omi" style="margin:0 0 8px">'
         f'<button>{"Already in Omi mode — re-apply" if omi_on else "Set up like Omi"}</button></form>'
+        + _omi_app_box(config) +
         '</div>'
         '<div style="border:1px solid #e9e9e6;border-radius:10px;padding:12px;margin-bottom:14px">'
         f'<b>Lean layers: {"ON" if on else "OFF"}</b>'
@@ -523,6 +524,24 @@ def _simple_banner(config) -> str:
         f'<input type="hidden" name="speakers" value="{sp_other}"><button>Turn speaker separation {sp_other}</button></form>'
         + _shell_toggle(config) +
         "</div>"
+    )
+
+
+def _omi_app_box(config) -> str:
+    """How to point the official Omi app at this server for transcription."""
+    secret = getattr(config, "omi_stt_secret", "") or getattr(config, "token", "")
+    return (
+        '<div style="border-top:1px solid #ffffff22;margin-top:4px;padding-top:8px">'
+        '<b>Use the official Omi app with this server</b>'
+        '<div class="dim" style="margin:4px 0 6px">In the Omi app: Developer Settings → Transcription → '
+        '<b>Custom</b>, and set the URL to this server\'s address with the path below. The Omi app then transcribes '
+        'through this server (Parakeet), and those lines also show up here in Today and Ask.</div>'
+        f'<div class="dim" style="font:12px ui-monospace,monospace;background:#0000003a;border:1px solid #ffffff22;'
+        f'border-radius:7px;padding:7px 9px;word-break:break-all">wss://&lt;your server&gt;/stt/{_e(secret)}</div>'
+        '<div class="dim" style="margin:5px 0 0">&lt;your server&gt; is this computer\'s address reachable from your '
+        'phone (your Tailscale name, or your home address with a secure wss:// front). It streams 16&nbsp;kHz PCM; '
+        'no extra setup in the app.</div>'
+        '</div>'
     )
 
 

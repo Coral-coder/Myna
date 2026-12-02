@@ -14,7 +14,7 @@ import wave
 import numpy as np
 from collections import deque
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -423,6 +423,80 @@ def create_app(
         }
         answered[fingerprint] = (time.time(), reply)
         return reply
+
+    def omi_secret() -> str:
+        return config.omi_stt_secret or config.token
+
+    @app.websocket("/stt/{secret}")
+    async def omi_stt_ws(websocket: WebSocket, secret: str):
+        """Omi's custom transcription: the official Omi app streams raw PCM here
+        and we send back transcript segments, transcribed by this server's
+        recognizer (Parakeet in Omi mode). See omi_stt.py for the protocol."""
+        import asyncio
+
+        from . import omi_stt as omi
+
+        if not hmac.compare_digest(secret, omi_secret()):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        stream = omi.OmiStream()
+        elapsed = {"s": 0.0}
+
+        async def send_utterance(utt) -> None:
+            text = (await run_in_threadpool(hear, level(utt))).strip()
+            duration = len(utt) / omi.RATE
+            start, end = elapsed["s"], elapsed["s"] + duration
+            elapsed["s"] = end
+            if not text:
+                return
+            await websocket.send_json({"segments": [{"text": text, "speaker": "SPEAKER_00",
+                                                     "start": round(start, 2), "end": round(end, 2)}]})
+            await run_in_threadpool(omi.store_line, store, text, time.time())
+            stats["transcribed"] += 1
+            note("transcribe", f"omi · {transcriber.name}", duration, text)
+
+        async def keepalive() -> None:
+            # Omi closes after 90 s of silence; an empty segments object is a
+            # harmless heartbeat (no segments to add).
+            while True:
+                await asyncio.sleep(25)
+                try:
+                    await websocket.send_json({"segments": []})
+                except Exception:
+                    return
+
+        heartbeat = asyncio.create_task(keepalive())
+        try:
+            while True:
+                message = await websocket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
+                data = message.get("bytes")
+                if data:
+                    for utt in stream.feed(omi.pcm16_to_float(data)):
+                        await send_utterance(utt)
+                    continue
+                text = message.get("text")
+                if text:
+                    try:
+                        control = json.loads(text)
+                    except ValueError:
+                        control = {}
+                    if control.get("type") == "CloseStream":
+                        for utt in stream.flush():
+                            await send_utterance(utt)
+                        break
+        except WebSocketDisconnect:
+            pass
+        except Exception as error:
+            note("transcribe", "omi", 0.0, f"Omi stream error: {error}", failed=True)
+        finally:
+            heartbeat.cancel()
+            try:
+                await websocket.close()
+            except Exception:
+                pass
 
     @app.post("/v1/generate")
     async def generate(payload: GenerateRequest, _: None = Depends(paired)) -> dict:
