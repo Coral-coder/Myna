@@ -5,13 +5,16 @@ import SwiftUI
 /// a plain text tab bar.
 struct RootView: View {
     enum Tab: String, CaseIterable {
+        case notes = "Notes"
         case ask = "Ask"
         case today = "Today"
         case memory = "Memory"
         case settings = "Settings"
     }
 
-    @State private var tab: Tab = .ask
+    // Conversation-feed first, like Omi: the home is the list of what was heard
+    // and written up, not the raw live transcript.
+    @State private var tab: Tab = .notes
     @EnvironmentObject private var pilot: ConversationPilot
     @EnvironmentObject private var themeStore: ThemeStore
     @AppStorage("myna.onboarded") private var onboarded = false
@@ -38,6 +41,7 @@ struct RootView: View {
 
             Group {
                 switch tab {
+                case .notes: NotesListView()
                 case .ask: ChatView()
                 case .today: TodayView()
                 case .memory: MemoryHubView()

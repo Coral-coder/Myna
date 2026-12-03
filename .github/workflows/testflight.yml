@@ -16,6 +16,9 @@ name: TestFlight
 #   APPLE_TEAM_ID                                (optional, defaults below)
 #   DEV_CERT_P12, DEV_CERT_PASSWORD              (optional local signing cert)
 
+# Also builds and ships automatically on every push that changes the app, so
+# phone changes reach TestFlight without a manual step (the build_number falls
+# back to this run's number when not given).
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +26,13 @@ on:
         description: Build number (leave empty to use this workflow's run number)
         required: false
         type: string
+  push:
+    branches: [tailscale-ios]
+    paths:
+      - 'Myna/**'
+      - 'Config/**'
+      - 'Myna.xcodeproj/**'
+      - '.github/workflows/testflight.yml'
 
 permissions:
   contents: read

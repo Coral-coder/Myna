@@ -6,7 +6,6 @@ import SwiftUI
 struct MemoryHubView: View {
     enum Section: String, CaseIterable {
         case memories = "Memories"
-        case notes = "Notes"
         case lists = "Lists"
         case music = "Music"
         case inbox = "Inbox"
@@ -41,7 +40,6 @@ struct MemoryHubView: View {
             Group {
                 switch section {
                 case .memories: MemoriesView()
-                case .notes: NotesListView()
                 case .lists: ListsView()
                 case .music: HeardMusicView()
                 case .inbox: SuggestionsView()
