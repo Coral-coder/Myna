@@ -433,6 +433,8 @@ def mirror_note(store, conversation_id: str) -> bool:
     data = {
         "createdAt": start, "startedAt": start, "endedAt": end,
         "title": myna.get("title") or record.get("title") or "Conversation",
+        "emoji": myna.get("emoji") or record.get("emoji") or "",
+        "category": myna.get("category") or record.get("category") or "",
         "overview": myna.get("overview") or record.get("overview") or "",
         "detailedNotes": record.get("overview") or "",   # Bee's summary kept here
         "keyPoints": key_points, "decisions": [],

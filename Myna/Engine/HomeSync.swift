@@ -291,10 +291,10 @@ extension ConversationNote: HomeSyncRecord {
 
     func syncData() -> [String: Any] {
         ["createdAt": syncSeconds(createdAt), "startedAt": syncSeconds(startedAt), "endedAt": syncSeconds(endedAt),
-         "title": title, "overview": overview, "detailedNotes": detailedNotes, "keyPoints": keyPoints,
-         "decisions": decisions, "actionItems": Self.plain(actionItems), "detectedEvents": Self.plain(detectedEvents),
-         "followUps": followUps, "transcript": transcript, "modelName": modelName, "sourceRef": sourceRef,
-         "placeName": placeName, "people": people]
+         "title": title, "emoji": emoji, "category": category, "overview": overview, "detailedNotes": detailedNotes,
+         "keyPoints": keyPoints, "decisions": decisions, "actionItems": Self.plain(actionItems),
+         "detectedEvents": Self.plain(detectedEvents), "followUps": followUps, "transcript": transcript,
+         "modelName": modelName, "sourceRef": sourceRef, "placeName": placeName, "people": people]
     }
 
     func syncApply(_ data: [String: Any]) {
@@ -302,6 +302,8 @@ extension ConversationNote: HomeSyncRecord {
         startedAt = syncDate(data["startedAt"]) ?? startedAt
         endedAt = syncDate(data["endedAt"]) ?? endedAt
         title = syncText(data["title"])
+        emoji = syncText(data["emoji"])
+        category = syncText(data["category"])
         overview = syncText(data["overview"])
         detailedNotes = syncText(data["detailedNotes"])
         keyPoints = syncTexts(data["keyPoints"])
