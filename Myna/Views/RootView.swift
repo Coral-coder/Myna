@@ -5,23 +5,43 @@ import SwiftUI
 /// a plain text tab bar.
 struct RootView: View {
     enum Tab: String, CaseIterable {
+        case notes = "Notes"
         case ask = "Ask"
         case today = "Today"
         case memory = "Memory"
         case settings = "Settings"
     }
 
-    @State private var tab: Tab = .ask
+    // Conversation-feed first, like Omi: the home is the list of what was heard
+    // and written up, not the raw live transcript.
+    @State private var tab: Tab = .notes
     @EnvironmentObject private var pilot: ConversationPilot
     @EnvironmentObject private var themeStore: ThemeStore
     @AppStorage("myna.onboarded") private var onboarded = false
 
     var body: some View {
+        Group {
+            if themeStore.look == .vfd {
+                VFDRootView()
+            } else {
+                standard
+            }
+        }
+        .fullScreenCover(isPresented: .constant(!onboarded)) {
+            PermissionsView(onboarded: $onboarded)
+        }
+        .onChange(of: onboarded) { _, isOnboarded in
+            if isOnboarded { AppServices.shared.becameActive() }
+        }
+    }
+
+    private var standard: some View {
         VStack(spacing: 0) {
             notice
 
             Group {
                 switch tab {
+                case .notes: NotesListView()
                 case .ask: ChatView()
                 case .today: TodayView()
                 case .memory: MemoryHubView()
@@ -36,12 +56,6 @@ struct RootView: View {
             tabBar
         }
         .background { AuroraBackground(energy: pilot.phase == .listening ? 0.9 : 0.35) }
-        .fullScreenCover(isPresented: .constant(!onboarded)) {
-            PermissionsView(onboarded: $onboarded)
-        }
-        .onChange(of: onboarded) { _, isOnboarded in
-            if isOnboarded { AppServices.shared.becameActive() }
-        }
     }
 
     // MARK: - Tab bar (a row of its own, below the content)
