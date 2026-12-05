@@ -10,6 +10,7 @@ import WidgetKit
 import BackgroundTasks
 import flutter_background_service_ios
 import Darwin
+import Tailnet
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -232,6 +233,7 @@ final class QuickActionsIconPatcher: NSObject {
     OmiPostHogSetup.register(messenger: messenger)
     MynaBeeKeychain.register(messenger: messenger)
     MynaServerPairing.register(messenger: messenger)
+    MynaTailnetBridge.shared.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {
@@ -1753,5 +1755,228 @@ enum MynaServerPairing {
     add[kSecValueData as String] = Data(value.utf8)
     add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
     return SecItemAdd(add as CFDictionary, nil)
+  }
+}
+
+
+/// Tailscale inside Myna, as the Swift Myna app had it (Myna/Engine/Tailnet.swift):
+/// this iPhone's own node on the private network, kept in the same folder
+/// (Application Support/tailscale) under the same name ("myna-iphone"), so the
+/// sign-in the old app made carries over and nothing has to be signed in again.
+///
+/// Flutter can't reach a 100.x address by itself, so each private-network
+/// address gets a forwarder on 127.0.0.1: every connection to it is carried to
+/// the home server by a connection Tailscale makes. That works for plain HTTP
+/// and for the /v4/listen websocket alike.
+final class MynaTailnetBridge: @unchecked Sendable {
+  static let shared = MynaTailnetBridge()
+  static let hostName = "myna-iphone"
+
+  private let lock = NSLock()
+  private var node: TailnetNode?
+  private var starting = false
+  private var failure: String?
+  private var forwarders: [String: TailnetForwarder] = [:]
+
+  static var stateDirectory: String {
+    let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("tailscale", isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder.path
+  }
+
+  func register(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "com.lightwave.myna/tailnet", binaryMessenger: messenger)
+      .setMethodCallHandler { [weak self] call, result in
+        guard let self else { return result(nil) }
+        switch call.method {
+        case "start":
+          let args = call.arguments as? [String: Any]
+          let targets = (args?["targets"] as? [String]) ?? []
+          DispatchQueue.global(qos: .userInitiated).async {
+            let reply = self.start(targets: targets)
+            DispatchQueue.main.async { result(reply) }
+          }
+        case "status":
+          DispatchQueue.global(qos: .userInitiated).async {
+            let reply = self.statusReply()
+            DispatchQueue.main.async { result(reply) }
+          }
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+  }
+
+  /// Starts the node if needed and makes sure every target ("host:port") has a
+  /// live forwarder. Returns the state and the local port for each target.
+  private func start(targets: [String]) -> [String: Any] {
+    startNodeIfNeeded()
+    lock.lock()
+    for target in targets {
+      if let existing = forwarders[target], existing.isAlive { continue }
+      forwarders[target]?.stop()
+      let parts = target.split(separator: ":")
+      guard parts.count == 2, let port = Int(parts[1]) else { continue }
+      forwarders[target] = TailnetForwarder(host: String(parts[0]), port: port, dial: { [weak self] host, port in
+        guard let node = self?.currentNode() else { throw TailnetNotRunning() }
+        return try node.dial(host: host, port: port)
+      })
+    }
+    lock.unlock()
+    return statusReply()
+  }
+
+  private func currentNode() -> TailnetNode? {
+    lock.lock(); defer { lock.unlock() }
+    return node
+  }
+
+  private func startNodeIfNeeded() {
+    lock.lock()
+    if node != nil || starting { lock.unlock(); return }
+    starting = true
+    lock.unlock()
+    let made = Result { try TailnetNode(directory: Self.stateDirectory, hostName: Self.hostName) }
+    lock.lock()
+    starting = false
+    switch made {
+    case .success(let value): node = value; failure = nil
+    case .failure(let error): failure = error.localizedDescription
+    }
+    lock.unlock()
+  }
+
+  private func statusReply() -> [String: Any] {
+    lock.lock()
+    let node = self.node
+    var routes: [String: Int] = [:]
+    for (target, forwarder) in forwarders where forwarder.isAlive { routes[target] = forwarder.localPort }
+    let failure = self.failure
+    let starting = self.starting
+    lock.unlock()
+    var reply: [String: Any] = ["routes": routes]
+    guard let node else {
+      reply["state"] = failure != nil ? "failed" : (starting ? "starting" : "off")
+      if let failure { reply["error"] = failure }
+      return reply
+    }
+    if let status = try? node.status() {
+      switch status.state {
+      case "Running": reply["state"] = "connected"; reply["address"] = status.address
+      case "NeedsLogin", "NeedsMachineAuth":
+        reply["state"] = status.signInURL.isEmpty ? "starting" : "needsSignIn"
+        if !status.signInURL.isEmpty { reply["signInUrl"] = status.signInURL }
+      default: reply["state"] = "starting"
+      }
+    } else {
+      reply["state"] = "starting"
+    }
+    return reply
+  }
+}
+
+struct TailnetNotRunning: Error {}
+
+/// Listens on 127.0.0.1 and carries each connection to host:port over Tailscale.
+final class TailnetForwarder: @unchecked Sendable {
+  let host: String
+  let port: Int
+  private(set) var localPort: Int = 0
+  private let listener: Int32
+  private let dial: (String, Int) throws -> Int32
+  private let stateLock = NSLock()
+  private var alive = true
+
+  var isAlive: Bool { stateLock.lock(); defer { stateLock.unlock() }; return alive }
+
+  init(host: String, port: Int, dial: @escaping (String, Int) throws -> Int32) {
+    self.host = host
+    self.port = port
+    self.dial = dial
+    listener = socket(AF_INET, SOCK_STREAM, 0)
+    guard listener >= 0 else { alive = false; return }
+    var yes: Int32 = 1
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+    setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = 0
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    }
+    guard bound == 0, listen(listener, 16) == 0 else { Darwin.close(listener); alive = false; return }
+    var actual = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &actual) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
+    }
+    localPort = Int(UInt16(bigEndian: actual.sin_port))
+    let thread = Thread { [weak self] in self?.acceptLoop() }
+    thread.name = "myna.tailnet.forwarder"
+    thread.start()
+  }
+
+  func stop() {
+    stateLock.lock()
+    let wasAlive = alive
+    alive = false
+    stateLock.unlock()
+    if wasAlive { Darwin.close(listener) }
+  }
+
+  private func acceptLoop() {
+    while isAlive {
+      let client = accept(listener, nil, nil)
+      if client < 0 {
+        if errno == EINTR { continue }
+        stop()
+        return
+      }
+      var yes: Int32 = 1
+      setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+      let host = self.host, port = self.port, dial = self.dial
+      DispatchQueue.global(qos: .userInitiated).async {
+        guard let remote = try? dial(host, port), remote >= 0 else { Darwin.close(client); return }
+        var on: Int32 = 1
+        setsockopt(remote, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        let done = DispatchGroup()
+        for (from, to) in [(client, remote), (remote, client)] {
+          done.enter()
+          let pump = Thread {
+            TailnetForwarder.pump(from: from, to: to)
+            done.leave()
+          }
+          pump.start()
+        }
+        done.wait()
+        Darwin.close(client)
+        Darwin.close(remote)
+      }
+    }
+  }
+
+  /// Copies bytes until either side closes, then shuts the other side down so
+  /// the opposite pump ends too.
+  private static func pump(from: Int32, to: Int32) {
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    outer: while true {
+      let count = Darwin.read(from, &buffer, buffer.count)
+      if count > 0 {
+        var sent = 0
+        while sent < count {
+          let wrote = buffer.withUnsafeBytes { Darwin.write(to, $0.baseAddress! + sent, count - sent) }
+          if wrote > 0 { sent += wrote } else if wrote < 0 && errno == EINTR { continue } else { break outer }
+        }
+      } else if count < 0 && errno == EINTR {
+        continue
+      } else {
+        break
+      }
+    }
+    shutdown(to, SHUT_WR)
+    shutdown(from, SHUT_RD)
   }
 }

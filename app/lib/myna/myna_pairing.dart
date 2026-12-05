@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import 'package:http/http.dart' as http;
 
+import 'package:omi/myna/myna_tailnet.dart';
+
 /// One Myna Server pairing: every address the server gave, and its token.
 ///
 /// The link the server window shows is `myna://pair?url=…&url=…&token=…`,
@@ -220,7 +222,11 @@ class MynaServer {
   Future<Uri?> checkAddresses() async {
     final current = _pairing;
     if (current == null) return null;
-    final found = await findAnsweringAddress(current.addresses, probe: probe);
+    if (current.hasPrivateNetworkAddress) await MynaTailnet.instance.ensure(current);
+    // A private-network address is asked through its local Tailscale forwarder.
+    final byProbe = {for (final a in current.addresses) MynaTailnet.instance.effective(a): a};
+    final answered = await findAnsweringAddress(byProbe.keys.toList(), probe: probe);
+    final found = answered == null ? null : byProbe[answered];
     if (found != null && identical(current, _pairing)) _activeAddress = found;
     return found;
   }
@@ -229,7 +235,7 @@ class MynaServer {
     final current = _pairing;
     final uri = Uri.tryParse(url);
     if (current == null || uri == null || uri.host.isEmpty) return false;
-    return current.isServerAuthority(uri);
+    return current.isServerAuthority(uri) || MynaTailnet.instance.isForwarder(uri);
   }
 
   void _setPairing(MynaPairing? pairing, {bool notify = true}) {

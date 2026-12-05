@@ -68,6 +68,16 @@ public final class TailnetNode: @unchecked Sendable {
                       address: addresses.first(where: { $0.contains(".") }) ?? addresses.first ?? "")
     }
 
+    /// Opens a TCP connection to a device on the private network and returns
+    /// its file descriptor. The caller owns it and must close it.
+    public func dial(host: String, port: Int) throws -> Int32 {
+        var connection: Int32 = 0
+        guard tailscale_dial(handle, "tcp", "\(host):\(port)", &connection) == 0, connection > 0 else {
+            throw Failure(message: lastError())
+        }
+        return connection
+    }
+
     /// One HTTP request to a device on the private network, over a connection
     /// made by Tailscale itself. No local proxy is involved, so it keeps
     /// working after iOS has had the app asleep.

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/myna/myna_pairing.dart';
 import 'package:omi/myna/myna_server_link.dart';
+import 'package:omi/myna/myna_tailnet.dart';
 import 'package:omi/pages/settings/change_name_widget.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
@@ -91,6 +93,17 @@ class _ProfilePageState extends State<ProfilePage> {
                 showChevron: false,
                 onTap: _checkServer,
               ),
+              if (MynaTailnet.instance.needsSignIn)
+                OmiSettingsRow(
+                  key: const ValueKey('settings_row_myna_tailscale'),
+                  leading: const FaIcon(FontAwesomeIcons.lock),
+                  title: 'Away from home',
+                  value: 'Sign in to Tailscale',
+                  onTap: () => launchUrl(
+                    Uri.parse(MynaTailnet.instance.signInUrl!),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: OmiSpacing.xl),

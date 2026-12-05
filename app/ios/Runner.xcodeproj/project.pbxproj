@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7A11C0DE0000000000000A01 /* Tailnet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A11C0DE0000000000000A02 /* Tailnet */; };
         F1A6C0700000000000000001 /* OmiPostHogSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A6C0700000000000000003 /* OmiPostHogSetup.swift */; };
         F1A6C0700000000000000002 /* OmiPostHogSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A6C0700000000000000003 /* OmiPostHogSetup.swift */; };
 		A2047914A2047914A2047914 /* SafeFoundationSinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5F00001A5F00001A5F00001 /* SafeFoundationSinks.swift */; };
@@ -443,6 +444,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7A11C0DE0000000000000A01 /* Tailnet in Frameworks */,
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
 				42A7BA4C2E788F0100138969 /* WatchConnectivity.framework in Frameworks */,
 				9A25BD940EC94B21766CB950 /* Pods_Runner.framework in Frameworks */,
@@ -857,6 +859,7 @@
 			name = Runner;
 			packageProductDependencies = (
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
+				7A11C0DE0000000000000A02 /* Tailnet */,
 			);
 			productName = Runner;
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
@@ -892,6 +895,7 @@
 			mainGroup = 97C146E51CF9000F007C117D;
 			packageReferences = (
 				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */,
+				7A11C0DE0000000000000A03 /* XCLocalSwiftPackageReference "../../Packages/Tailnet" */,
 				8728540C6BEE8F267DB063FD /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */,
 				0B6BC14B09BBD89D62C8B3B2 /* XCRemoteSwiftPackageReference "FluidAudio" */,
 			);
@@ -3759,6 +3763,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		7A11C0DE0000000000000A03 /* XCLocalSwiftPackageReference "../../Packages/Tailnet" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../Packages/Tailnet;
+		};
 		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage;
@@ -3785,6 +3793,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		7A11C0DE0000000000000A02 /* Tailnet */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7A11C0DE0000000000000A03 /* XCLocalSwiftPackageReference "../../Packages/Tailnet" */;
+			productName = Tailnet;
+		};
 		6223166F8A8178093600E4FC /* FluidAudio */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0B6BC14B09BBD89D62C8B3B2 /* XCRemoteSwiftPackageReference "FluidAudio" */;

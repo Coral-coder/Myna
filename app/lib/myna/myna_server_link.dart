@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:omi/env/env.dart';
 import 'package:omi/myna/myna_pairing.dart';
+import 'package:omi/myna/myna_tailnet.dart';
 
 /// Points every API call and the /v4/listen socket at [address], one of the
 /// paired Myna Server's addresses.
 void useMynaServerAddress(Uri address) {
-  final value = address.toString();
+  final value = MynaTailnet.instance.effective(address).toString();
   if (Env.apiBaseUrl != value) Env.overrideApiBaseUrl(value);
 }
 
@@ -22,6 +23,9 @@ Future<bool> restoreMynaServer({Duration wait = const Duration(seconds: 4)}) asy
     Env.clearApiBaseUrlOverride();
     return false;
   }
+  // Once Tailscale connects (it can take a few seconds after launch), ask
+  // the addresses again so the app can reach home from anywhere.
+  MynaTailnet.instance.onConnected = () => unawaited(refreshMynaServerAddress());
   useMynaServerAddress(pairing.addresses.first);
   final check = refreshMynaServerAddress();
   await Future.any<void>([check, Future<void>.delayed(wait)]);
@@ -31,6 +35,7 @@ Future<bool> restoreMynaServer({Duration wait = const Duration(seconds: 4)}) asy
 /// Asks every paired address again (after the phone moves between home and
 /// away, say) and uses the one that answers.
 Future<void> refreshMynaServerAddress() async {
+  MynaTailnet.instance.onConnected ??= () => unawaited(refreshMynaServerAddress());
   final found = await MynaServer.instance.checkAddresses();
   if (found != null) useMynaServerAddress(found);
 }
