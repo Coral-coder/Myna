@@ -28,7 +28,7 @@
 		<string>com.omi.recording-sync.refresh</string>
 		<string>com.omi.on-device.processing</string>
 		<string>daily-summary</string>
-		<string>com.friend-app-with-wearable.ios12.daily-summary</string>
+		<string>com.lightwave.myna.daily-summary</string>
 		<string>dev.flutter.background.refresh</string>
 		<string>com.pravera.flutter_foreground_task.refresh</string>
 	</array>
@@ -140,13 +140,13 @@
 	<array>
 		<dict>
 			<key>INAlternativeAppName</key>
-			<string>Omi AI</string>
+			<string>Myna AI</string>
 			<key>INAlternativeAppNamePronunciationHint</key>
-			<string>oh me A I</string>
+			<string>my na A I</string>
 		</dict>
 		<dict>
 			<key>INAlternativeAppName</key>
-			<string>Omi app</string>
+			<string>Myna app</string>
 		</dict>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -197,9 +197,9 @@
 		<string>005D</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
+	<string>Myna uses Bluetooth to connect to your wearable (Omi, Bee and others) and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
+	<string>Myna uses Bluetooth to connect to your wearable (Omi, Bee and others) and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Access most functions for calendar viewing and editing.</string>
 	<key>NSCalendarsUsageDescription</key>
@@ -209,9 +209,9 @@
 	<key>NSContactsUsageDescription</key>
 	<string>Access contacts for event attendee editing and to share conversation summaries via SMS.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Omi reads your steps, walking and running distance, active energy, heart rate, sleep, and workouts from Apple Health so you can ask about your fitness, sleep, and activity in Omi Chat. Omi never writes to Apple Health.</string>
+	<string>Myna reads your steps, walking and running distance, active energy, heart rate, sleep, and workouts from Apple Health so you can ask about your fitness, sleep, and activity in Myna Chat. Myna never writes to Apple Health.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Omi does not write any data to Apple Health. This string is only present because iOS requires it when the HealthKit framework is linked.</string>
+	<string>Myna does not write any data to Apple Health. This string is only present because iOS requires it when the HealthKit framework is linked.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>When creating your memories, we use your location for determining where they were created.</string>
 	<key>NSLocationUsageDescription</key>
@@ -219,13 +219,13 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>When creating your memories, we use your location for determining where they were created.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Omi uses your microphone when you choose to record a conversation, dictate a message, use voice commands, or include audio in a bug report.</string>
+	<string>Myna uses your microphone when you choose to record a conversation, dictate a message, use voice commands, or include audio in a bug report.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>We need access to your photo library to allow you to upload and share photos through Instabug.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>We need access to your reminders to export action items from Omi conversations.</string>
+	<string>We need access to your reminders to export action items from Myna conversations.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>We need access to your reminders to export action items from Omi conversations.</string>
+	<string>We need access to your reminders to export action items from Myna conversations.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>We use speech recognition to convert your speech to text for processing on your device.</string>
 	<key>NSSupportsLiveActivities</key>
