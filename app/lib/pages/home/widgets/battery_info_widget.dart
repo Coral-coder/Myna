@@ -63,6 +63,13 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
         children: [PhoneMicRecordingPillContent(paused: phone.paused, startedAt: phone.startedAt)],
       );
     }
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(child: _devicePill(context)),
+      const DeviceSwitchButton(),
+    ]);
+  }
+
+  Widget _devicePill(BuildContext context) {
     return Selector<HomeProvider, bool>(
       selector: (context, state) => state.selectedIndex == 0,
       builder: (context, isMemoriesPage, child) {
@@ -247,6 +254,69 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
               );
             }
           },
+        );
+      },
+    );
+  }
+}
+
+/// One tap moves Myna to the other remembered wearable (an Omi device or a
+/// Bee bracelet). With more than two remembered, it opens a short list.
+class DeviceSwitchButton extends StatelessWidget {
+  const DeviceSwitchButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<DeviceProvider>();
+    final switcher = provider.deviceSwitcher;
+    return StreamBuilder<void>(
+      stream: switcher.changes,
+      builder: (context, _) {
+        final others = switcher.alternatives;
+        if (others.isEmpty) return const SizedBox.shrink();
+        final busy = switcher.switching;
+        final label = busy != null
+            ? 'Switching to ${busy.name}'
+            : others.length == 1
+                ? 'Switch to ${others.single.name}'
+                : 'Switch device';
+        return Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: HeaderCircleButton(
+            key: const Key('device_switch_button'),
+            semanticLabel: label,
+            icon: busy != null
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(Icons.swap_horiz_rounded, color: OmiColors.textPrimary, size: 18),
+            onTap: () async {
+              OmiHaptics.selection();
+              if (others.length == 1) {
+                await provider.switchToDevice(others.single);
+                return;
+              }
+              final picked = await showModalBottomSheet<BtDevice>(
+                context: context,
+                builder: (sheetContext) => SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final device in others)
+                        ListTile(
+                          leading: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Image.asset(DeviceUtils.getDeviceImageFromBtDevice(device), fit: BoxFit.contain),
+                          ),
+                          title: Text(device.name.isEmpty ? device.type.name : device.name),
+                          onTap: () => Navigator.of(sheetContext).pop(device),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+              if (picked != null) await provider.switchToDevice(picked);
+            },
+          ),
         );
       },
     );

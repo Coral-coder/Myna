@@ -83,6 +83,7 @@ jobs:
           test/unit/bee_cloud_api_test.dart
           test/unit/myna_bee_keychain_test.dart
           test/unit/myna_pairing_test.dart
+          test/unit/device_switcher_test.dart
           test/unit/env_test.dart
 
       # The watch companion makes a simulator build need a device id.

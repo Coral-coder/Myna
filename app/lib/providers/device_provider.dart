@@ -34,6 +34,7 @@ import 'package:omi/providers/native_link_reconciler.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
+import 'package:omi/services/devices/device_switcher.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -113,6 +114,47 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   final Future<DeviceConnection?> Function(String) _chargingConnectionLoader;
   final CaptureWedgeMonitor _wedgeMonitor;
   final Set<String> _intentionalDisconnectDevices = {};
+
+  /// Moves between remembered wearables (an Omi device and a Bee bracelet)
+  /// in one tap, and falls back to the other when the active one drops.
+  late final DeviceSwitcher deviceSwitcher = DeviceSwitcher(
+    remembered: () => SharedPreferencesUtil().btDevices,
+    activeId: () => SharedPreferencesUtil().btDevice.id,
+    inRangeIds: () => ServiceManager.instance().device.scannedIds,
+    isConnected: (id) => isConnected && DeviceSwitchPolicy.sameId(connectedDevice?.id ?? '', id),
+    setActive: (device) => SharedPreferencesUtil().btDeviceSet(device),
+    release: (id) async {
+      markDisconnectIntentional(id);
+      await ServiceManager.instance().device.disconnectDevice(id, userInitiated: true);
+    },
+    connect: _connectSwitchedDevice,
+  );
+
+  /// Makes [device] the active wearable and connects it, letting the other go.
+  Future<bool> switchToDevice(BtDevice device) => deviceSwitcher.switchTo(device);
+
+  Future<bool> _connectSwitchedDevice(BtDevice device) async {
+    final generation = _sessionGeneration;
+    updateConnectingStatus(true);
+    try {
+      final connection = await ServiceManager.instance().device.ensureConnection(device.id, force: true);
+      if (!_isCurrent(generation)) return false;
+      if (connection == null || connection.status != DeviceConnectionState.connected) return false;
+      await setConnectedDevice(connection.device);
+      if (!_isCurrent(generation)) return false;
+      SharedPreferencesUtil().deviceName = connection.device.name;
+      setIsConnected(true);
+      return true;
+    } catch (e) {
+      Logger.debug('device switch: connect failed: $e');
+      return false;
+    } finally {
+      if (_isCurrent(generation)) {
+        updateConnectingStatus(false);
+        notifyListeners();
+      }
+    }
+  }
 
   void markDisconnectIntentional(String deviceId) {
     // A marker belongs to the connected episode. An already-down action
@@ -1238,6 +1280,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   @override
   void dispose() {
     unawaited(_firmwareRevisions.close());
+    deviceSwitcher.dispose();
     ServiceManager.instance().device.savedReconnect.stop();
     _isDisposed = true;
     _sessionGeneration++;
@@ -1280,6 +1323,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     // Link loss is not an unplug. Keep this device's alert; another device does not inherit it.
     if (disconnectedDeviceId != null) _fullyChargedAlert.onLinkLost(disconnectedDeviceId);
     if (!captureLinkAlreadyHandled) _notifyCaptureLinkLost(disconnectedDeviceId);
+    if (disconnectedDeviceId != null &&
+        !_intentionalDisconnectDevices.contains(disconnectedDeviceId.toUpperCase()) &&
+        DeviceSwitchPolicy.sameId(SharedPreferencesUtil().btDevice.id, disconnectedDeviceId)) {
+      deviceSwitcher.onActiveLost(disconnectedDeviceId);
+    }
     BatteryWidgetService().updateChargingState(false);
     unawaited(setConnectedDevice(null));
     setIsConnected(false);
@@ -1399,6 +1447,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   void _onDeviceConnected(BtDevice device, int generation) async {
+    deviceSwitcher.onConnected(device.id);
     final syncOnly = SyncWakeScope.syncOnly;
     Logger.debug('_onConnected inside: $connectedDevice');
     if (!_isCurrent(generation)) return;

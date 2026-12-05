@@ -136,6 +136,9 @@ class DeviceService {
   List<DeviceConnection> get connections => List.unmodifiable(_connections.values);
   List<BtDevice> get devices => _devices;
 
+  /// Ids the last scan saw: the devices in range now, not every stored one.
+  Set<String> get scannedIds => Set.unmodifiable(_scannedIds);
+
   DeviceServiceStatus get status => _status;
 
   /// When iOS reports a stale bond (pairing_lost / CB error 14), automatic reconnect
