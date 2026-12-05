@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The heart of the show: a living, breathing orb that pulses with the room's
-/// sound while Myna listens, and spins a slow constellation while idle.
+/// A flat listening disc that pulses with the room's sound while Myna
+/// listens, drawn in Omi's neutral greys.
 struct ListeningOrb: View {
     var isListening: Bool
     var isComposing: Bool
@@ -14,61 +14,31 @@ struct ListeningOrb: View {
             let pulse = isListening ? 1.0 + 0.10 * level + 0.02 * sin(t * 3) : 1.0 + 0.015 * sin(t * 1.4)
 
             ZStack {
-                // Outer halo — a soft rotating aurora ring.
-                Circle()
-                    .strokeBorder(MynaTheme.orbGradient, lineWidth: 10)
-                    .blur(radius: 18)
-                    .opacity(isListening ? 0.85 : 0.35)
-                    .rotationEffect(.radians(t * (isComposing ? 1.6 : 0.25)))
-                    .scaleEffect(pulse * 1.06)
-
                 // Ripples that bloom outward with the voice.
                 if isListening {
                     ForEach(0..<3, id: \.self) { ring in
                         let phase = (t * 0.5 + Double(ring) / 3).truncatingRemainder(dividingBy: 1)
                         Circle()
-                            .stroke(MynaTheme.cyan.opacity((1 - phase) * 0.4 * (0.4 + level)), lineWidth: 1.5)
-                            .scaleEffect(1 + phase * 0.55)
+                            .stroke(Omi.accent.opacity((1 - phase) * 0.35 * (0.4 + level)), lineWidth: 1.5)
+                            .scaleEffect(1 + phase * 0.45)
                     }
                 }
 
-                // Glassy body.
+                // Flat Omi body: a card-grey disc with a hairline rim.
                 Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                MynaTheme.indigo.opacity(0.95),
-                                MynaTheme.nebula.opacity(0.9),
-                                MynaTheme.void,
-                            ],
-                            center: .init(x: 0.35, y: 0.3),
-                            startRadius: 10,
-                            endRadius: 150
-                        )
-                    )
-                    .overlay {
-                        Circle().strokeBorder(
-                            LinearGradient(
-                                colors: [.white.opacity(0.5), MynaTheme.cyan.opacity(0.2), .clear],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.2
-                        )
-                    }
+                    .fill(Omi.surface1)
+                    .overlay { Circle().strokeBorder(Omi.hairline, lineWidth: 1) }
                     .scaleEffect(pulse)
-                    .shadow(color: MynaTheme.cyan.opacity(isListening ? 0.5 : 0.2), radius: 40)
 
-                // Inner waveform constellation.
+                // Inner waveform ring.
                 WaveformRing(time: t, level: isListening ? level : 0.06)
                     .scaleEffect(pulse)
 
                 // Center glyph.
-                Image(systemName: isComposing ? "sparkles" : (isListening ? "waveform" : "moon.stars.fill"))
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(MynaTheme.auroraGradient)
+                Image(systemName: isComposing ? "sparkles" : (isListening ? "waveform" : "mic.fill"))
+                    .font(.system(size: 40, weight: .regular))
+                    .foregroundStyle(Omi.textPrimary)
                     .symbolEffect(.variableColor.iterative, isActive: isListening || isComposing)
-                    .shadow(color: MynaTheme.magenta.opacity(0.7), radius: 12)
             }
         }
         .frame(width: 230, height: 230)
@@ -101,17 +71,17 @@ private struct WaveformRing: View {
                 var path = Path()
                 path.move(to: inner)
                 path.addLine(to: outer)
-                let hueShift = (Double(i) / Double(bars) + time * 0.05).truncatingRemainder(dividingBy: 1)
-                let color = Color(hue: 0.5 + 0.35 * hueShift, saturation: 0.75, brightness: 1.0)
-                context.stroke(path, with: .color(color.opacity(0.35 + 0.55 * level)), style: .init(lineWidth: 2, lineCap: .round))
+                context.stroke(path, with: .color(Omi.accent.opacity(0.25 + 0.6 * level)), style: .init(lineWidth: 2, lineCap: .round))
             }
         }
     }
 }
 
+#if DEBUG
 #Preview {
     ZStack {
-        AuroraBackground(energy: 0.8)
+        Omi.surface0.ignoresSafeArea()
         ListeningOrb(isListening: true, isComposing: false, level: 0.6)
     }
 }
+#endif

@@ -25,67 +25,75 @@ struct MemoriesView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                addRow
-                if memories.isEmpty {
-                    emptyState
-                } else {
-                    ForEach(grouped, id: \.0) { category, items in
-                        VStack(alignment: .leading, spacing: 10) {
-                            SectionHeading(icon: category.icon, title: category.title, tint: MynaTheme.cyan)
-                            ForEach(items) { memory in row(memory) }
+        VStack(spacing: 0) {
+            OmiPageTitle(title: "Memories")
+                .padding(.horizontal, Omi.Space.md)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Omi.Space.lg) {
+                    addRow
+                    if memories.isEmpty {
+                        emptyState
+                    } else {
+                        ForEach(grouped, id: \.0) { category, items in
+                            VStack(alignment: .leading, spacing: Omi.Space.xs) {
+                                SectionHeading(icon: category.icon, title: category.title)
+                                    .padding(.horizontal, Omi.Space.xxs)
+                                    .padding(.bottom, Omi.Space.xxs)
+                                ForEach(items) { memory in row(memory) }
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, Omi.Space.md)
+                .padding(.top, Omi.Space.xs)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
-    }
-
-    private var header: some View {
-        Text("Memory")
-            .font(MynaTheme.style == .grid ? MynaTheme.display(24, weight: .bold) : .system(size: 24, weight: .bold, design: .rounded))
-            .foregroundStyle(MynaTheme.style == .minimal ? AnyShapeStyle(.white) : AnyShapeStyle(MynaTheme.auroraGradient))
     }
 
     private var addRow: some View {
-        HStack(spacing: 10) {
-            TextField("Add something to remember…", text: $draft, axis: .vertical)
-                .font(.system(size: 14, design: .rounded))
-                .foregroundStyle(.white)
+        HStack(spacing: 8) {
+            TextField("Add something to remember", text: $draft, axis: .vertical)
+                .font(Omi.Font.subhead)
+                .foregroundStyle(Omi.textPrimary)
                 .lineLimit(1...3)
                 .focused($adding)
                 .onSubmit(addManual)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: Omi.Radius.xl, style: .continuous).fill(Omi.surface1))
             Button(action: addManual) {
                 Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(MynaTheme.void)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(draft.trimmingCharacters(in: .whitespaces).isEmpty ? .white.opacity(0.2) : MynaTheme.cyan))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(canAdd ? Omi.onAccent : Omi.textDisabled)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(canAdd ? Omi.accent : Omi.surface3))
+                    .frame(width: 44, height: 44)
             }
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(!canAdd)
+            .accessibilityLabel("Add memory")
         }
     }
 
+    private var canAdd: Bool {
+        !draft.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Omi's memory row: the fact in 15 pt reading ink on a card, a pin when
+    /// it is pinned, and the row's menu at the trailing edge.
     private func row(_ memory: Memory) -> some View {
         HStack(alignment: .top, spacing: 10) {
             if memory.pinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(MynaTheme.gold)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Omi.textSecondary)
                     .padding(.top, 3)
             }
             Text(memory.content)
-                .font(.system(size: 14, design: .rounded))
-                .foregroundStyle(.white.opacity(0.88))
+                .font(Omi.Font.subhead)
+                .lineSpacing(5)
+                .foregroundStyle(Omi.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
             Menu {
@@ -100,26 +108,28 @@ struct MemoriesView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.4))
-                    .frame(width: 28, height: 24)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Omi.textTertiary)
+                    .frame(width: 32, height: 24)
             }
+            .accessibilityLabel("Memory options")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .glassCard(cornerRadius: 14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .omiCard(radius: Omi.Radius.md)
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Nothing remembered yet.")
-                .font(.system(size: 16, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.8))
-            Text("As Myna hears your conversations, it keeps the durable facts about you here — your preferences, people, projects — plus any outside wisdom worth holding onto. You can add your own above.")
-                .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(.white.opacity(0.45))
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Nothing remembered yet")
+                .font(Omi.Font.title3)
+                .foregroundStyle(Omi.textPrimary)
+            Text("As Myna hears your conversations, it keeps the durable facts about you here: your preferences, people, projects, plus any outside wisdom worth holding onto. You can add your own above.")
+                .font(Omi.Font.subhead)
+                .foregroundStyle(Omi.textSecondary)
         }
         .padding(.top, 20)
+        .padding(.horizontal, Omi.Space.xxs)
     }
 
     private func addManual() {

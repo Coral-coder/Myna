@@ -20,10 +20,7 @@ struct SuggestionsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                SectionHeading(icon: "tray.full", title: "Inbox", tint: MynaTheme.cyan)
-                    .padding(.top, 12)
-
+            VStack(spacing: Omi.Space.sm) {
                 liveStatusStrip
 
                 if pending.isEmpty {
@@ -31,8 +28,8 @@ struct SuggestionsView: View {
                     activityCards
                 } else {
                     Text(pending.count == 1 ? "1 suggestion from your Bee" : "\(pending.count) suggestions from your Bee")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(Omi.Font.footnote)
+                        .foregroundStyle(Omi.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     ForEach(pending) { suggestion in
@@ -44,8 +41,9 @@ struct SuggestionsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
+            .padding(.horizontal, Omi.Space.md)
+            .padding(.top, Omi.Space.xs)
+            .padding(.bottom, Omi.Space.xl)
             .animation(.bouncy(duration: 0.35), value: pending.count)
         }
         .scrollIndicators(.hidden)
@@ -86,23 +84,23 @@ struct SuggestionsView: View {
 
     private var emptyState: some View {
         VStack(spacing: 12) {
-            Image(systemName: beeCloud.hasToken ? "checkmark.seal.fill" : "link")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(MynaTheme.auroraGradient)
+            Image(systemName: beeCloud.hasToken ? "checkmark.seal" : "link")
+                .font(.system(size: 28, weight: .regular))
+                .foregroundStyle(Omi.textSecondary)
             Text(beeCloud.hasToken ? "Inbox zero" : "Connect your Bee")
-                .font(MynaTheme.display(17, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(Omi.Font.title3)
+                .foregroundStyle(Omi.textPrimary)
             Text(beeCloud.hasToken
                  ? "Nothing waiting. New things to buy, do and remember land here as Myna hears them."
                  : "Myna reads your Bee conversations and turns them into suggestions. Connect your Bee account in Backstage to begin.")
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.55))
+                .font(Omi.Font.subhead)
+                .foregroundStyle(Omi.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 26)
-        .glassCard(cornerRadius: 22)
+        .glassCard(cornerRadius: Omi.Radius.xl)
     }
 
     // MARK: - Live + activity
@@ -111,27 +109,21 @@ struct SuggestionsView: View {
 
     private var liveStatusStrip: some View {
         HStack(spacing: 10) {
-            ZStack {
-                Circle().fill((isLive ? MynaTheme.mint : .white.opacity(0.25)))
-                    .frame(width: 8, height: 8)
-                if isLive {
-                    Circle().stroke(MynaTheme.mint.opacity(0.5), lineWidth: 1)
-                        .frame(width: 16, height: 16)
-                }
-            }
+            OmiLiveDot(live: isLive, size: 7)
+                .frame(width: 16, height: 16)
             Text(statusText)
-                .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.7))
+                .font(Omi.Font.subhead)
+                .foregroundStyle(Omi.textPrimary)
             Spacer()
             if bee.pairing == .streaming {
                 Text("\(bee.packetsDecoded) pkts")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Omi.textTertiary)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .glassCard(cornerRadius: 14)
+        .padding(.vertical, 12)
+        .glassCard(cornerRadius: Omi.Radius.xl)
     }
 
     private var statusText: String {
@@ -206,16 +198,15 @@ struct SuggestionsView: View {
 
     private func miniStat(_ value: String, _ label: String, _ icon: String, _ tint: Color) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(tint)
-            Text(value).font(MynaTheme.display(19, weight: .bold)).foregroundStyle(.white)
-            Text(label.uppercased())
-                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                .tracking(1.1)
-                .foregroundStyle(.white.opacity(0.42))
+            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Omi.textSecondary)
+            Text(value).font(Omi.Font.title3).foregroundStyle(Omi.textPrimary)
+            Text(label)
+                .font(Omi.Font.caption)
+                .foregroundStyle(Omi.textTertiary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: Omi.Radius.lg, style: .continuous).fill(Omi.surface1))
     }
 }
 
@@ -232,10 +223,9 @@ private struct SuggestionRow: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(MynaTheme.cyan)
                     .frame(width: 22)
-                Text(suggestion.kind.title.uppercased())
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .tracking(2)
-                    .foregroundStyle(.white.opacity(0.45))
+                Text(suggestion.kind.title)
+                    .font(Omi.Font.footnote.weight(.medium))
+                    .foregroundStyle(Omi.textTertiary)
                 Spacer()
                 if let date = suggestion.date {
                     Text(date.formatted(date: .abbreviated, time: .shortened))
@@ -267,33 +257,19 @@ private struct SuggestionRow: View {
             HStack(spacing: 10) {
                 Button(action: accept) {
                     Label("Accept", systemImage: "checkmark")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(MynaTheme.auroraGradient)
-                        )
-                        .foregroundStyle(MynaTheme.void)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(OmiButtonStyle(variant: .primary, compact: true))
 
                 Button(action: dismiss) {
                     Label("Dismiss", systemImage: "xmark")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(.white.opacity(0.06))
-                        )
-                        .foregroundStyle(.white.opacity(0.7))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(OmiButtonStyle(variant: .secondary, compact: true))
             }
             .padding(.top, 2)
         }
         .padding(14)
-        .glassCard(cornerRadius: 18)
+        .glassCard(cornerRadius: Omi.Radius.lg)
     }
 }
