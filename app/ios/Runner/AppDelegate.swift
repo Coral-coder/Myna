@@ -1,5 +1,6 @@
 import UIKit
 import Flutter
+import Security
 import UserNotifications
 import app_links
 import WatchConnectivity
@@ -229,6 +230,7 @@ final class QuickActionsIconPatcher: NSObject {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     OmiPostHogSetup.register(messenger: messenger)
+    MynaBeeKeychain.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {
@@ -1579,5 +1581,103 @@ enum OmiBluetoothLaunchDiagnostics {
     // This stream has one native writer and its own rotation boundary.
     let contents = previous.count + line.count <= 64 * 1024 ? previous + line : line
     try? contents.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+}
+
+/// Bee bracelet keys the Swift Myna app saved, read by the Flutter Bee key store
+/// (lib/services/devices/myna_keychain.dart).
+///
+/// Same items as Myna/Security/Keychain.swift: generic passwords, service
+/// "com.lightwave.myna", kSecUseDataProtectionKeychain, accounts "bee.key.<id>"
+/// and "bee.token.<id>", written AfterFirstUnlockThisDeviceOnly. The bundle id and
+/// team are Myna's, so the default access group is the same. Only bee.* accounts
+/// are served; Myna's other items stay private.
+enum MynaBeeKeychain {
+  static let service = "com.lightwave.myna"
+
+  static func register(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "com.lightwave.myna/bee_keychain", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        let args = call.arguments as? [String: Any]
+        let account = args?["account"] as? String
+        switch call.method {
+        case "read":
+          guard let account, isBeeAccount(account) else {
+            result(FlutterError(code: "BAD_ACCOUNT", message: "Only Bee key items can be read.", details: nil))
+            return
+          }
+          result(data(for: account).map { FlutterStandardTypedData(bytes: $0) })
+        case "write":
+          guard let account, isBeeAccount(account), let bytes = args?["bytes"] as? FlutterStandardTypedData else {
+            result(FlutterError(code: "BAD_ACCOUNT", message: "Only Bee key items can be written.", details: nil))
+            return
+          }
+          let status = set(bytes.data, for: account)
+          if status == errSecSuccess {
+            result(nil)
+          } else {
+            result(FlutterError(code: "KEYCHAIN", message: "Keychain status \(status)", details: nil))
+          }
+        case "delete":
+          guard let account, isBeeAccount(account) else {
+            result(FlutterError(code: "BAD_ACCOUNT", message: "Only Bee key items can be deleted.", details: nil))
+            return
+          }
+          SecItemDelete(baseQuery(account) as CFDictionary)
+          result(nil)
+        case "listBeeAccounts":
+          result(beeAccounts())
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+  }
+
+  private static func isBeeAccount(_ account: String) -> Bool {
+    account.hasPrefix("bee.key.") || account.hasPrefix("bee.token.")
+  }
+
+  private static func baseQuery(_ account: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
+  }
+
+  static func data(for account: String) -> Data? {
+    var query = baseQuery(account)
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: AnyObject?
+    guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
+    return item as? Data
+  }
+
+  static func set(_ data: Data, for account: String) -> OSStatus {
+    let attributes: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    let status = SecItemUpdate(baseQuery(account) as CFDictionary, attributes as CFDictionary)
+    guard status == errSecItemNotFound else { return status }
+    var query = baseQuery(account)
+    query.merge(attributes) { _, new in new }
+    return SecItemAdd(query as CFDictionary, nil)
+  }
+
+  static func beeAccounts() -> [String] {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecReturnAttributes as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    var items: AnyObject?
+    guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
+          let rows = items as? [[String: Any]] else { return [] }
+    return rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter(isBeeAccount)
   }
 }

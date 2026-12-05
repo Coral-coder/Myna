@@ -106,7 +106,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   }
 
   Future<void> _reload() async {
-    final stored = await BeeKeyStore.load();
+    final stored = await BeeKeyStore.loadForDevice(BeeDeviceConnection.secureDeviceIdHex.value);
     if (!mounted) return;
     setState(() {
       _stored = stored;
@@ -122,7 +122,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
       return;
     }
     try {
-      await BeeKeyStore.save(material);
+      await BeeKeyStore.save(material, deviceIdHex: BeeDeviceConnection.secureDeviceIdHex.value);
     } catch (e) {
       AppSnackbar.showSnackbarError('Could not save the key: $e');
       return;
@@ -138,8 +138,9 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Remove the Bee audio key?'),
-        content: const Text('Omi will no longer be able to decrypt audio from this bracelet until you import the key '
-            'again. This does not change the key stored on the bracelet.'),
+        content: const Text('Myna will no longer be able to decrypt audio from this bracelet until you import the key '
+            'again. This also removes the copy the earlier Myna app kept for this bracelet. It does not change the key '
+            'stored on the bracelet.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Remove')),
@@ -147,7 +148,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
       ),
     );
     if (confirmed != true) return;
-    await BeeKeyStore.clear();
+    await BeeKeyStore.clear(deviceIdHex: BeeDeviceConnection.secureDeviceIdHex.value);
     await _reload();
   }
 
@@ -166,10 +167,10 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your '
+                    'Bee firmware 0.6.1 and later encrypts audio. Myna decrypts it on this phone with your '
                     'bracelet\'s key. A bracelet that already has a key will not accept a new one, so paste '
                     'the key you already use (for example from Myna\'s key export). A bracelet with no key '
-                    'needs the full 108-byte Bee key token, which Omi installs on the next connection.',
+                    'needs the full 108-byte Bee key token, which Myna installs on the next connection.',
                   ),
                   const SizedBox(height: OmiSpacing.lg),
                   Text('Stored: ${_stored?.description ?? 'none'}',
@@ -236,7 +237,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
 
   /// The main path (Myna's "fetch key with Bee login"): a durable session token
   /// plus either the recovery passphrase (Option A) or captured proof/secret
-  /// (Option B). Omi reproduces the Bee app's account auth and fetches the key.
+  /// (Option B). Myna reproduces the Bee app's account auth and fetches the key.
   Widget _accountFetchSection(bool connected, String? deviceId) {
     final hasPassphrase = !_blank(_passphrase);
     final hasProofSecret = !_blank(_acctProof) && !_blank(_acctSecret);
@@ -251,14 +252,14 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
         subtitle: const Text('Recommended'),
         children: [
           const Text(
-            'Omi makes the same call the Bee app does. Paste your session token (the x-bee-token header from a Bee '
+            'Myna makes the same call the Bee app does. Paste your session token (the x-bee-token header from a Bee '
             'app request), then your recovery passphrase, and tap Fetch. Everything stays on this phone.',
           ),
           const SizedBox(height: OmiSpacing.md),
           if (!connected)
             const Padding(
               padding: EdgeInsets.only(bottom: OmiSpacing.sm),
-              child: Text('Connect the bracelet first so Omi knows its device id.'),
+              child: Text('Connect the bracelet first so Myna knows its device id.'),
             )
           else
             Padding(
@@ -310,7 +311,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
         subtitle: const Text('Advanced: captured proof, secret and session token'),
         children: [
           const Text(
-            'Omi calls Bee\'s /ble/secure-key as the app would. Paste the three auth values from any Bee request: '
+            'Myna calls Bee\'s /ble/secure-key as the app would. Paste the three auth values from any Bee request: '
             'x-bee-proof, x-bee-secret, and your session token (an x-bee-ephemeral-token, or an Authorization Bearer '
             'token). They stay on this phone.',
           ),

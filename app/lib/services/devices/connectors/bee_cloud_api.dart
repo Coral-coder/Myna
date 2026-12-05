@@ -455,7 +455,7 @@ class BeeCloudApi {
         throw BeeCloudException('Bee key endpoint on $cleanHost returned HTTP ${response.statusCode}.');
       }
       final token = beeBraceletTokenFromResponse(response.bodyBytes);
-      if (token == null) throw const BeeCloudException("Bee sent something Omi couldn't read.");
+      if (token == null) throw const BeeCloudException("Bee sent something Myna couldn't read.");
       return token;
     } finally {
       if (client == null) c.close();
@@ -471,7 +471,7 @@ class BeeCloudApi {
   }) async {
     final c = client ?? http.Client();
     try {
-      Object lastError = const BeeCloudException("Bee sent something Omi couldn't read.");
+      Object lastError = const BeeCloudException("Bee sent something Myna couldn't read.");
       for (final host in keyHosts) {
         try {
           final response = await c.post(
@@ -491,7 +491,7 @@ class BeeCloudApi {
             return Uint8List.fromList(response.bodyBytes);
           }
           final token = beeBraceletTokenFromResponse(response.bodyBytes);
-          if (token == null) throw const BeeCloudException("Bee sent something Omi couldn't read.");
+          if (token == null) throw const BeeCloudException("Bee sent something Myna couldn't read.");
           return token;
         } catch (e) {
           lastError = e is Exception ? e : BeeCloudException('$e');

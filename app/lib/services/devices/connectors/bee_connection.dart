@@ -282,7 +282,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     secureDeviceIdHex.value = ids.deviceIdHex;
     Logger.debug('[Bee] secure IDs: device ${ids.deviceIdHex}, sealed=${ids.isSealed}');
 
-    final material = await BeeKeyStore.load();
+    final material = await BeeKeyStore.loadForDevice(ids.deviceIdHex);
     if (ids.isSealed) {
       if (material == null) {
         _report('This bracelet already has a key. Import it (from Myna\'s key export) or fetch it with your Bee login under Bee audio key, then reconnect.');
@@ -469,14 +469,14 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   static String _requireDeviceId() {
     final id = secureDeviceIdHex.value;
     if (id == null || id.isEmpty) {
-      throw const BeeCloudException('Connect the bracelet first so Omi knows its device id, then fetch the key.');
+      throw const BeeCloudException('Connect the bracelet first so Myna knows its device id, then fetch the key.');
     }
     return id;
   }
 
   static Future<BeeKeyMaterial> _store(BeeKeyFetchResult result) async {
     final material = result.material; // throws BeeCloudException on a bad size
-    await BeeKeyStore.save(material);
+    await BeeKeyStore.save(material, deviceIdHex: secureDeviceIdHex.value);
     encryptionStatus.value = 'Fetched ${material.description} from Bee. Reconnect the bracelet to use it.';
     Logger.debug('[Bee] fetched ${result.keyToken.length}-byte key via ${result.apiHost}; stored.');
     return material;

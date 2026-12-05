@@ -694,8 +694,9 @@ class BtDevice {
       case DeviceType.bee:
         if (isBeeFirmwareUnsupported) {
           return 'Your $name is running firmware v$firmwareRevision which encrypts its audio.\n\n'
-              'Omi can decode it once you import the bracelet\'s audio key: open Device settings, tap Bee audio key, '
-              'paste the key or key token (hex or base64, for example from Myna\'s key export), then reconnect.\n\n'
+              'Myna decodes it with the bracelet\'s audio key. If the earlier Myna app already set this bracelet up, '
+              'that key is used automatically. Otherwise open Device settings, tap Bee audio key, and fetch it with your '
+              'Bee login or paste it (hex or base64), then reconnect.\n\n'
               'Until a key is imported, audio capture will not work with this firmware.';
         }
         return 'Your $name\'s current firmware works great with Omi.\n\n'
