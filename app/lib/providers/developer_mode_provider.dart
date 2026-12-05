@@ -1,11 +1,9 @@
+import 'package:omi/myna/myna_features.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/env/backend_url_override.dart';
-import 'package:omi/env/env.dart';
-import 'package:omi/flavors.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/providers/base_provider.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
@@ -20,7 +18,6 @@ class DeveloperModeProvider extends BaseProvider {
   final TextEditingController webhookAudioBytesDelay = TextEditingController();
   final TextEditingController webhookWsAudioBytes = TextEditingController();
   final TextEditingController webhookDaySummary = TextEditingController();
-  final TextEditingController customBackendUrl = TextEditingController();
 
   bool conversationEventsToggled = false;
   bool transcriptsToggled = false;
@@ -39,7 +36,6 @@ class DeveloperModeProvider extends BaseProvider {
 
   /// Webhook field values as last loaded or saved; [hasUnsavedWebhookChanges] compares against them.
   Map<String, String> _savedWebhookText = const {};
-  String _savedCustomBackendUrl = '';
 
   /// Each webhook type and its fields (keys of [_webhookText]).
   static const Map<String, List<String>> _webhookFields = {
@@ -66,7 +62,6 @@ class DeveloperModeProvider extends BaseProvider {
     for (final controller in _webhookControllers) {
       controller.addListener(_onWebhookTextChanged);
     }
-    customBackendUrl.addListener(_onWebhookTextChanged);
   }
 
   List<TextEditingController> get _webhookControllers => [
@@ -97,12 +92,11 @@ class DeveloperModeProvider extends BaseProvider {
     }
   }
 
-  /// A webhook URL, the audio interval, or the custom backend URL was edited and not saved yet.
+  /// A webhook URL or the audio interval was edited and not saved yet.
   /// The page guards leaving with a discard confirmation while this is true.
   bool get hasUnsavedWebhookChanges {
     final current = _webhookText();
-    return customBackendUrl.text != _savedCustomBackendUrl ||
-        current.keys.any((k) => current[k] != (_savedWebhookText[k] ?? ''));
+    return current.keys.any((k) => current[k] != (_savedWebhookText[k] ?? ''));
   }
 
   /// Webhook types with an on/off request still running. Another tap on that switch is ignored until
@@ -165,8 +159,6 @@ class DeveloperModeProvider extends BaseProvider {
     webhookAudioBytes.text = SharedPreferencesUtil().webhookAudioBytes;
     webhookAudioBytesDelay.text = SharedPreferencesUtil().webhookAudioBytesDelay;
     webhookDaySummary.text = SharedPreferencesUtil().webhookDaySummary;
-    _savedCustomBackendUrl = SharedPreferencesUtil().customBackendUrl;
-    customBackendUrl.text = _savedCustomBackendUrl;
     transcriptionDiagnosticEnabled = SharedPreferencesUtil().transcriptionDiagnosticEnabled;
     vadGateEnabled = SharedPreferencesUtil().vadGateEnabled;
     conversationEventsToggled = SharedPreferencesUtil().conversationEventsToggled;
@@ -174,7 +166,9 @@ class DeveloperModeProvider extends BaseProvider {
     audioBytesToggled = SharedPreferencesUtil().audioBytesToggled;
     daySummaryToggled = SharedPreferencesUtil().daySummaryToggled;
 
-    await Future.wait([
+    // The Myna Server has no developer webhook routes yet.
+    if (MynaFeatures.developerApi) {
+      await Future.wait([
       getWebhooksStatus(),
       _loadWebhookUrl('audio_bytes', (url) {
         List<dynamic> parts = url.split(',');
@@ -201,6 +195,7 @@ class DeveloperModeProvider extends BaseProvider {
         SharedPreferencesUtil().webhookDaySummary = url;
       }),
     ]);
+    }
     // getUserWebhookUrl(type: 'audio_bytes_websocket').then((url) => webhookWsAudioBytes.text = url);
     _markWebhooksSaved();
     _lastDirty = false;
@@ -227,7 +222,7 @@ class DeveloperModeProvider extends BaseProvider {
     return _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
   }
 
-  /// Saves webhook URLs and the backend URL (a setting in every build, release included). Resolves whether
+  /// Saves webhook URLs. Resolves whether
   /// they were saved.
   Future<bool> saveSettings() async {
     if (savingSettingsLoading) return false;
@@ -235,25 +230,6 @@ class DeveloperModeProvider extends BaseProvider {
     final prefs = SharedPreferencesUtil();
     // Decided before the audio interval default below, which is not an edit.
     final webhooksToSave = _webhookFields.keys.where(_savesWebhook).toSet();
-
-    {
-      try {
-        final rawBackendUrl = customBackendUrl.text.trim();
-        final normalizedBackendUrl = rawBackendUrl.isEmpty ? '' : BackendUrlOverride.parse(rawBackendUrl).url;
-        // Myna has no built-in server: an empty value would leave it with nowhere to talk to.
-        if (normalizedBackendUrl.isEmpty && F.env == Environment.prod && !Env.hasBuildTimeApiBaseUrl) {
-          throw const FormatException('Enter your server address. Myna has no default server.');
-        }
-        prefs.customBackendUrl = normalizedBackendUrl;
-        _savedCustomBackendUrl = normalizedBackendUrl;
-        customBackendUrl.text = normalizedBackendUrl;
-        BackendUrlOverride.restore(normalizedBackendUrl);
-      } on FormatException catch (error) {
-        AppSnackbar.showSnackbarError(error.message);
-        setIsLoading(false);
-        return false;
-      }
-    }
 
     if (webhookAudioBytes.text.isNotEmpty && !isValidUrl(webhookAudioBytes.text)) {
       AppSnackbar.showSnackbarError(
@@ -341,7 +317,6 @@ class DeveloperModeProvider extends BaseProvider {
     webhookAudioBytes.text = _savedWebhookText['audio'] ?? '';
     webhookAudioBytesDelay.text = _savedWebhookText['audioDelay'] ?? '';
     webhookDaySummary.text = _savedWebhookText['daySummary'] ?? '';
-    customBackendUrl.text = _savedCustomBackendUrl;
   }
 
   void setIsLoading(bool value) {
@@ -377,7 +352,6 @@ class DeveloperModeProvider extends BaseProvider {
     for (final controller in _webhookControllers) {
       controller.removeListener(_onWebhookTextChanged);
     }
-    customBackendUrl.removeListener(_onWebhookTextChanged);
     super.dispose();
   }
 }

@@ -3,7 +3,7 @@ import UIKit
 import BackgroundTasks
 import app_links
 import UserNotifications
-#if compiler(>=6.4)
+#if MYNA_SIRI_ENABLED && compiler(>=6.4)
 import CoreSpotlight
 import AppIntents
 #endif
@@ -12,15 +12,15 @@ import AppIntents
 final class OmiSceneDelegate: FlutterSceneDelegate {
     override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                         options connectionOptions: UIScene.ConnectionOptions) {
-        #if OMI_SIRI_PROBE && compiler(>=6.4)
+        #if OMI_SIRI_PROBE && MYNA_SIRI_ENABLED && compiler(>=6.4)
         for activity in connectionOptions.userActivities { logSpotlightProbe(activity, phase: "cold") }
         #endif
-        #if compiler(>=6.4)
+        #if MYNA_SIRI_ENABLED && compiler(>=6.4)
         if #available(iOS 27.0, *) {
             connectionOptions.userActivities.forEach(OmiSpotlightActivityRoute.handle)
         }
         #endif
-        #if OMI_SIRI_PROBE && compiler(>=6.4)
+        #if OMI_SIRI_PROBE && MYNA_SIRI_ENABLED && compiler(>=6.4)
         if SiriDebugProbe.spotlightModeActive ||
            ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-omi-siri-probe") }),
            let windowScene = scene as? UIWindowScene, #available(iOS 26.0, *) {
@@ -33,7 +33,7 @@ final class OmiSceneDelegate: FlutterSceneDelegate {
         OmiSceneLinkRouter.forward(
             urls: connectionOptions.urlContexts.map(\.url),
             activities: Array(connectionOptions.userActivities))
-        #if OMI_SIRI_PROBE && compiler(>=6.4)
+        #if OMI_SIRI_PROBE && MYNA_SIRI_ENABLED && compiler(>=6.4)
         let firstLink = Mirror(reflecting: AppLinks.shared).children
             .first(where: { $0.label == "initialLink" })?.value as? String
         NSLog("[SiriSceneProbe] coldURL=%@ coldActivity=%@ appLinksInitial=%@",
@@ -42,7 +42,7 @@ final class OmiSceneDelegate: FlutterSceneDelegate {
               firstLink ?? "nil")
         #endif
         super.scene(scene, willConnectTo: session, options: connectionOptions)
-        #if OMI_SIRI_PROBE && compiler(>=6.4)
+        #if OMI_SIRI_PROBE && MYNA_SIRI_ENABLED && compiler(>=6.4)
         NSLog("[SiriSceneProbe] notificationDelegateAfterRegistration=%@",
               String(describing: type(of: UNUserNotificationCenter.current().delegate)))
         #endif
@@ -51,7 +51,7 @@ final class OmiSceneDelegate: FlutterSceneDelegate {
         guard FlutterLaunchEngineGuard.canRegisterPlugins(
             hasFlutterRootViewController: controller != nil, hasEngine: controller?.engine != nil
         ) else {
-            #if OMI_SIRI_PROBE && compiler(>=6.4)
+            #if OMI_SIRI_PROBE && MYNA_SIRI_ENABLED && compiler(>=6.4)
             if #available(iOS 26.0, *) { SiriDebugProbe.runIfRequested() }
             #endif
             (UIApplication.shared.delegate as? AppDelegate)?.showFlutterEngineUnavailableNotice(in: window)
@@ -89,17 +89,17 @@ final class OmiSceneDelegate: FlutterSceneDelegate {
     }
 
     override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-        #if OMI_SIRI_PROBE && compiler(>=6.4)
+        #if OMI_SIRI_PROBE && MYNA_SIRI_ENABLED && compiler(>=6.4)
         logSpotlightProbe(userActivity, phase: "warm")
         #endif
-        #if compiler(>=6.4)
+        #if MYNA_SIRI_ENABLED && compiler(>=6.4)
         if #available(iOS 27.0, *) { OmiSpotlightActivityRoute.handle(userActivity) }
         #endif
         if let url = userActivity.webpageURL { OmiSceneLinkRouter.forward(url) }
         super.scene(scene, continue: userActivity)
     }
 
-    #if OMI_SIRI_PROBE && compiler(>=6.4)
+    #if OMI_SIRI_PROBE && MYNA_SIRI_ENABLED && compiler(>=6.4)
     private func logSpotlightProbe(_ activity: NSUserActivity, phase: String) {
         let entityType: String
         let entityID: String
@@ -135,7 +135,7 @@ enum OmiSceneLinkRouter {
     }
 }
 
-#if compiler(>=6.4)
+#if MYNA_SIRI_ENABLED && compiler(>=6.4)
 /// The Spotlight activity contains an App Entity identifier, not an Omi URL.
 /// Only an entity still present in the current owner's snapshot may navigate.
 @available(iOS 27.0, *)

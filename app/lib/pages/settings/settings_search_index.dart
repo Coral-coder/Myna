@@ -122,10 +122,8 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   // The Account row was called Profile until 2026-09; people still search for it by that name.
   SettingsSearchEntry('account', (l) => l.account, SettingsDestination.profile, _drawer, aliases: (l) => [l.profile]),
   SettingsSearchEntry('name', (l) => l.name, SettingsDestination.profile, _account),
-  SettingsSearchEntry('email', (l) => l.email, SettingsDestination.profile, _account),
   SettingsSearchEntry('userId', (l) => l.userId, SettingsDestination.profile, _account),
   SettingsSearchEntry('signOut', (l) => l.signOut, SettingsDestination.signOut, _account),
-  SettingsSearchEntry('deleteAccountTitle', (l) => l.deleteAccountTitle, SettingsDestination.deleteAccount, _account),
 
   // Plan, referrals (on the sheet)
   SettingsSearchEntry('planAndUsage', (l) => l.planAndUsage, SettingsDestination.planAndUsage, _drawer),

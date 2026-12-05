@@ -1,9 +1,5 @@
 plugins {
    id "com.android.application"
-    // START: FlutterFire Configuration
-    id 'com.google.gms.google-services'
-    id 'com.google.firebase.crashlytics'
-    // END: FlutterFire Configuration
    id "kotlin-android"
    id "dev.flutter.flutter-gradle-plugin"
 }
@@ -26,8 +22,8 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
-// The synthetic heavy harness never initializes Firebase in Dart. Remove its
-// native eager initializer too, without changing ordinary dev/prod builds.
+// The synthetic heavy harness uses its own manifest, without changing ordinary
+// dev/prod builds.
 def dartTarget = project.findProperty('target')?.toString()
 def dartTargetFile = dartTarget == null ? null : new File(dartTarget)
 if (dartTargetFile != null && !dartTargetFile.isAbsolute()) {
@@ -228,8 +224,3 @@ dependencies {
     implementation 'com.twilio:voice-android:6.10.2'
 }
 
-// Local dev uses the non-production Firebase emulator project. Do not try to
-// upload its mapping files to Crashlytics; production variants retain uploads.
-tasks.matching { task -> task.name.startsWith('uploadCrashlyticsMappingFileDev') }.configureEach {
-    enabled = false
-}

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -21,6 +20,8 @@ import 'package:omi/backend/http/api/action_items.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/myna/myna_pairing.dart';
+import 'package:omi/myna/myna_session.dart';
 import 'package:omi/gen/siri_pigeon.g.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -113,7 +114,7 @@ class SiriIntegration extends SiriEventsApi {
   SiriIntegration.forTest(
     SiriIndexApi host,
     String uid, {
-    SiriSessionConfig Function(User, IdTokenResult, int)? sessionConfig,
+    SiriSessionConfig Function(MynaUser, String?, int)? sessionConfig,
     SiriListeningCapture? listeningCapture,
     SiriMemoryPageFetcher? memoryPageFetcher,
     SiriTaskPageFetcher? taskPageFetcher,
@@ -146,7 +147,7 @@ class SiriIntegration extends SiriEventsApi {
   static SiriIntegration get current => testInstance ?? instance;
   final SiriIndexApi _host;
   final bool _isIOS;
-  final SiriSessionConfig Function(User, IdTokenResult, int)? _testSessionConfig;
+  final SiriSessionConfig Function(MynaUser, String?, int)? _testSessionConfig;
   final SiriListeningCapture? _testListeningCapture;
   final SiriMemoryPageFetcher? _testMemoryPageFetcher;
   final SiriTaskPageFetcher? _testTaskPageFetcher;
@@ -520,7 +521,7 @@ class SiriIntegration extends SiriEventsApi {
     });
   }
 
-  Future<void> accountChanged(User? user) async {
+  Future<void> accountChanged(MynaUser? user) async {
     if (!_isIOS) return;
     final generation = ++_accountGeneration;
     final uid = user?.uid;
@@ -700,7 +701,7 @@ class SiriIntegration extends SiriEventsApi {
     }
   }
 
-  Future<void> refreshSession(User user) async {
+  Future<void> refreshSession(MynaUser user) async {
     if (!_isIOS) return;
     if (user.uid != _uid) {
       await accountChanged(user);
@@ -710,10 +711,9 @@ class SiriIntegration extends SiriEventsApi {
     final nativeGeneration = _nativeGeneration;
     if (nativeGeneration == null) return;
     try {
-      final tokenResult = await user.getIdTokenResult();
-      final token = tokenResult.token;
+      final token = MynaServer.instance.token;
       if (generation != _accountGeneration || user.uid != _uid) return;
-      final config = _testSessionConfig?.call(user, tokenResult, nativeGeneration) ??
+      final config = _testSessionConfig?.call(user, token, nativeGeneration) ??
           (() {
             final platform = PlatformManager.instance;
             return SiriSessionConfig(
@@ -725,7 +725,7 @@ class SiriIntegration extends SiriEventsApi {
               appBuild: platform.appBuild,
               deviceIdHash: platform.deviceIdHash,
               token: token,
-              tokenExpiresAtMs: tokenResult.expirationTime?.millisecondsSinceEpoch,
+              tokenExpiresAtMs: null,
             );
           })();
       await _nativeOperation(() async {
@@ -1040,7 +1040,7 @@ class SiriIntegration extends SiriEventsApi {
       _testRouteOpener?.call(route, uid, generation) ??
       HomeNavigation.openRoute(
         route,
-        canOpen: () => _uid == uid && _nativeGeneration == generation && FirebaseAuth.instance.currentUser?.uid == uid,
+        canOpen: () => _uid == uid && _nativeGeneration == generation && MynaSession.currentUid == uid,
       );
 
   @override

@@ -1,25 +1,22 @@
-import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/myna/myna_pairing.dart';
+import 'package:omi/myna/pairing_form.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/l10n_extensions.dart';
 
 class AuthComponent extends StatefulWidget {
   final VoidCallback onSignIn;
 
-  /// Host tests cannot set [Platform.isIOS]; this renders the Apple button there.
-  @visibleForTesting
-  final bool? debugShowAppleSignIn;
+  /// Off in widget tests, which have no app_links plugin.
+  final bool listenForLinks;
 
-  const AuthComponent({super.key, required this.onSignIn, this.debugShowAppleSignIn});
+  const AuthComponent({super.key, required this.onSignIn, this.listenForLinks = true});
 
   @override
   State<AuthComponent> createState() => _AuthComponentState();
@@ -32,8 +29,8 @@ class _AuthComponentState extends State<AuthComponent> {
   @override
   void initState() {
     super.initState();
-    // Sign-in errors are shown from the provider on the global navigator, so they float above the
-    // buttons through the root clearance rather than a page OmiFeedbackClearance.
+    // Errors from elsewhere are shown on the global navigator, so they float above the
+    // pairing controls through the root clearance rather than a page OmiFeedbackClearance.
     _releaseFeedbackClearance = OmiFeedback.claimBottomClearance(_clearSignInButtons);
   }
 
@@ -67,172 +64,23 @@ class _AuthComponentState extends State<AuthComponent> {
                 child: provider.loading ? const Center(child: OmiSpinner(size: OmiSpinnerSize.small)) : null,
               ),
 
-              // Title text
-              Text(
-                context.l10n.speakTranscribeSummarize,
-                // A 32 pt headline past 1.5x breaks "Transcribe." mid-word; the buttons below carry
-                // the text size instead.
-                textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
-                style: TextStyle(
-                  color: OmiColors.textPrimary,
-                  fontSize: 32,
-                  fontWeight: FontWeight.bold,
-                  height: 1.2,
-                  fontFamily: 'Manrope',
-                ),
-                textAlign: TextAlign.center,
+              MynaPairingForm(
+                busy: provider.loading,
+                error: provider.pairingError,
+                listenForLinks: widget.listenForLinks,
+                onPair: (pairing) => provider.pair(pairing, widget.onSignIn),
+                onReconnect: MynaServer.instance.isPaired ? () => provider.reconnect(widget.onSignIn) : null,
               ),
-
               const SizedBox(height: 32),
             ],
-            // The buttons stay pinned under the scrolling title at every text size. Their labels stop
-            // growing at 2x so both buttons and the legal line fit on a small phone.
             footer: [
               MediaQuery.withClampedTextScaling(
                 maxScaleFactor: 2,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Where the sign-in buttons start; toasts float above it.
+                    // Where the pairing controls end; toasts float above it.
                     SizedBox(key: _buttonsTop, width: double.infinity),
-
-                    // Sign in buttons
-                    if (!provider.isLocalDevProfile &&
-                        (widget.debugShowAppleSignIn ?? (Platform.isIOS || Platform.isAndroid))) ...[
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 56),
-                        child: ElevatedButton(
-                          onPressed: () {
-                            OmiHaptics.selection();
-                            provider.onAppleSignIn(widget.onSignIn);
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: OmiColors.accent,
-                            foregroundColor: OmiColors.onAccent,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-                          ),
-                          child: Padding(
-                            // Wrapped labels keep space above and below; one line still fits in 56 pt.
-                            padding: const EdgeInsets.symmetric(vertical: OmiSpacing.sm),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const FaIcon(FontAwesomeIcons.apple, size: 24),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    context.l10n.signInWithApple,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w600,
-                                      fontFamily: 'Manrope',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-
-                    // Google sign in button
-                    if (!provider.isLocalDevProfile)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 56),
-                        child: ElevatedButton(
-                          onPressed: () {
-                            OmiHaptics.selection();
-                            provider.onGoogleSignIn(widget.onSignIn);
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: OmiColors.accent,
-                            foregroundColor: OmiColors.onAccent,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-                          ),
-                          child: Padding(
-                            // Wrapped labels keep space above and below; one line still fits in 56 pt.
-                            padding: const EdgeInsets.symmetric(vertical: OmiSpacing.sm),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const FaIcon(FontAwesomeIcons.google, size: 20),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    context.l10n.signInWithGoogle,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                        fontSize: 18, fontWeight: FontWeight.w600, fontFamily: 'Manrope'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // Local development sign-in. Only rendered for a local_dev
-                    // build: community builds cannot complete a real OAuth flow,
-                    // because provider OAuth clients are bound to the official
-                    // bundle id and a community build is signed with a suffixed
-                    // one. Never shown in a production-family build.
-                    if (provider.isLocalDevProfile) ...[
-                      const SizedBox(height: 12),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 56),
-                        child: OutlinedButton(
-                          onPressed: () {
-                            OmiHaptics.selection();
-                            provider.onLocalDevSignIn(widget.onSignIn);
-                          },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: OmiColors.textPrimary,
-                            side: BorderSide(color: OmiColors.textPrimary.withValues(alpha: 0.4)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-                          ),
-                          child: const Padding(
-                            padding: EdgeInsets.symmetric(vertical: OmiSpacing.sm),
-                            child: Text(
-                              'Sign in (local dev)',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFamily: 'Manrope'),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 24),
-
-                    // Privacy policy text (same as welcome page)
-                    RichText(
-                      textAlign: TextAlign.center,
-                      text: TextSpan(
-                        style: TextStyle(
-                          color: OmiColors.textPrimary.withValues(alpha: 0.6),
-                          fontSize: 11,
-                          fontFamily: 'Manrope',
-                        ),
-                        children: [
-                          TextSpan(text: context.l10n.byContinuingAgree),
-                          TextSpan(
-                            text: context.l10n.privacyPolicy,
-                            style: const TextStyle(decoration: TextDecoration.underline),
-                            recognizer: TapGestureRecognizer()..onTap = provider.openPrivacyPolicy,
-                          ),
-                          const TextSpan(text: ' & '),
-                          TextSpan(
-                            text: context.l10n.termsOfUse,
-                            style: const TextStyle(decoration: TextDecoration.underline),
-                            recognizer: TapGestureRecognizer()..onTap = provider.openTermsOfService,
-                          ),
-                          const TextSpan(text: '.'),
-                        ],
-                      ),
-                    ),
                   ],
                 ),
               ),

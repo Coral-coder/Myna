@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/myna/myna_session.dart';
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/http/api/memories.dart' as memories_api;
 import 'package:omi/backend/http/api/conversation_open.dart';
@@ -208,10 +208,10 @@ Future<bool> openHomeDeepLink(
       if (taskById != null) {
         task = await taskById(id);
       } else {
-        final uid = FirebaseAuth.instance.currentUser?.uid;
+        final uid = MynaSession.currentUid;
         if (uid == null) return false;
         final result = await action_items_api.ActionItemsApi(baseUrl: Env.apiBaseUrl ?? '').getById(id);
-        task = FirebaseAuth.instance.currentUser?.uid == uid && result is ApiSuccess<ActionItemWithMetadata>
+        task = MynaSession.currentUid == uid && result is ApiSuccess<ActionItemWithMetadata>
             ? result.data
             : null;
       }
@@ -259,7 +259,7 @@ Future<bool> openHomeDeepLink(
       unawaited(routeToPage(context, const MemoriesPage()));
     case 'conversation':
       if (id == null) return false;
-      final readUid = currentUid ?? () => FirebaseAuth.instance.currentUser?.uid;
+      final readUid = currentUid ?? () => MynaSession.currentUid;
       final uid = readUid();
       if (uid == null) return false;
       final opened = await (conversationById ?? openConversationById)(id);
@@ -316,9 +316,9 @@ Future<bool> openHomeDeepLink(
 /// cursor, independent of the active Memories view or device filter. Incomplete
 /// reads never turn an unseen id into a claim that the memory was deleted.
 Future<Memory?> _resolveIndexedMemoryById(String id) async {
-  final uid = FirebaseAuth.instance.currentUser?.uid;
+  final uid = MynaSession.currentUid;
   if (uid == null) return null;
-  return resolveIndexedMemoryById(id, uid: uid, ownerIsCurrent: () => FirebaseAuth.instance.currentUser?.uid == uid);
+  return resolveIndexedMemoryById(id, uid: uid, ownerIsCurrent: () => MynaSession.currentUid == uid);
 }
 
 typedef IndexedMemoryPageFetcher = Future<memories_api.GetMemoriesResult> Function(

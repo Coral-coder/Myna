@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/myna/myna_session.dart';
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -57,13 +57,13 @@ class ItemListLoader {
     var ownerRead = false;
     String? uidAtOpen() {
       if (!ownerRead) {
-        owner = FirebaseAuth.instance.currentUser?.uid;
+        owner = MynaSession.currentUid;
         ownerRead = true;
       }
       return owner;
     }
 
-    bool ownerIsCurrent() => uidAtOpen() != null && FirebaseAuth.instance.currentUser?.uid == uidAtOpen();
+    bool ownerIsCurrent() => uidAtOpen() != null && MynaSession.currentUid == uidAtOpen();
 
     final memoryIds = {
       for (final item in items)

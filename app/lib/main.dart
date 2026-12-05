@@ -3,8 +3,10 @@
 //
 // Launch must never wedge on the native storyboard -- a failed init step
 // renders a retry surface rather than exiting -- and background entry points
-// (Firebase messaging, on-device overflow) initialize only their own slice of
+// (on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/myna/myna_server_link.dart';
+import 'package:omi/myna/myna_session.dart';
 import 'package:omi/myna/server_setup.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
@@ -22,11 +24,6 @@ import 'package:flutter/services.dart';
 import 'package:omi/services/dev_controls/semantic_controls.dart';
 import 'package:marionette_flutter/marionette_flutter.dart';
 
-import 'package:awesome_notifications/awesome_notifications.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_crashlytics/firebase_crashlytics.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
@@ -49,17 +46,13 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
-import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/env/environment_profile.dart';
 import 'package:omi/env/prod_env.dart';
-import 'package:omi/firebase_options_local.dart' as local;
-import 'package:omi/firebase_options_prod.dart' as prod;
 import 'package:omi/flavors.dart';
 import 'package:omi/startup_auth.dart';
 import 'package:omi/startup_failure_app.dart';
-import 'package:omi/startup_firebase.dart';
 import 'package:omi/startup_routing.dart';
 import 'package:omi/startup/boot_crash_handlers.dart';
 import 'package:omi/startup/boot_journal.dart';
@@ -111,10 +104,6 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/ui/omi_theme.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/services/notifications.dart';
-import 'package:omi/services/notifications/action_item_notification_handler.dart';
-import 'package:omi/services/notifications/chat_answer_notification_handler.dart';
-import 'package:omi/services/notifications/important_conversation_notification_handler.dart';
-import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals.dart';
@@ -123,7 +112,7 @@ import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
 import 'package:omi/utils/analytics/mobile_performance_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
-import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/crash_reporter.dart';
 import 'package:omi/utils/environment_detector.dart';
 import 'package:omi/utils/analytics/rage_click_context_tracker.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
@@ -134,81 +123,14 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
-/// Firebase parameters for the current flavor, resolved identically in every engine.
-FirebaseOptions _firebaseOptionsForFlavor() => Env.profile == AppEnvironmentProfile.localDev
-    ? local.DefaultFirebaseOptions.currentPlatform
-    : prod.DefaultFirebaseOptions.currentPlatform;
-
-/// The single Firebase entry point for every Flutter engine in the app.
-///
-/// See [ensureFirebaseApp] for why `Firebase.apps.isEmpty` was never a valid
-/// guard and why `[core/duplicate-app]` must not kill startup.
-Future<FirebaseApp> _ensureFirebaseApp() {
-  // Background engines can enter here without running the foreground startup.
-  F.configureForStartup();
-  final options = _firebaseOptionsForFlavor();
-  return ensureFirebaseApp<FirebaseApp>(
-    existingApp: () => Firebase.apps.isEmpty ? null : Firebase.app(),
-    configuredProjectId: options.projectId,
-    initializeApp: () => Firebase.initializeApp(options: options),
-    projectIdOf: (app) => app.options.projectId,
-    validateProject: (projectId) => Env.validateFirebaseProject(projectId: projectId),
-  );
-}
-
-/// WorkManager's retained entry point uses exactly the UI Firebase profile.
+/// WorkManager's retained entry point: reads the Myna Server pairing so its
+/// uploads reach the same server as the app.
 @pragma('vm:entry-point')
 Future<void> onDeviceOverflowBackground() => runOnDeviceBackground(initialize: () async {
-      await _ensureFirebaseApp();
+      F.configureForStartup();
+      await restoreMynaServer(wait: const Duration(seconds: 3));
       initOpus(await opus_flutter.load());
     });
-
-/// Background message handler for FCM data messages
-@pragma('vm:entry-point')
-Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  // Same path as _init(). This runs in a SEPARATE Flutter engine and used to call
-  // Firebase.initializeApp() with no arguments, so it could bring [DEFAULT] up
-  // from the platform resources with parameters that differ from the ones the UI
-  // engine uses. Now both engines resolve the parameters the same way.
-  await _ensureFirebaseApp();
-  await NotificationChannelStrings.loadAppLocale();
-
-  await AwesomeNotifications().initialize(null, [
-    NotificationChannel(
-      channelKey: 'channel',
-      channelName: NotificationChannelStrings.omiChannelName,
-      channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
-      ledColor: Colors.white,
-    ),
-  ]);
-
-  final data = message.data;
-  final messageType = data['type'];
-  const channelKey = 'channel';
-
-  // Handle action item messages
-  if (messageType == 'action_item_reminder') {
-    await ActionItemNotificationHandler.handleReminderMessage(data, channelKey);
-  } else if (messageType == 'action_item_update') {
-    await ActionItemNotificationHandler.handleUpdateMessage(data, channelKey);
-  } else if (messageType == 'action_item_delete') {
-    await ActionItemNotificationHandler.handleDeletionMessage(data);
-  } else if (messageType == 'merge_completed') {
-    await MergeNotificationHandler.handleMergeCompleted(data, channelKey, isAppInForeground: false);
-  } else if (messageType == 'important_conversation') {
-    await ImportantConversationNotificationHandler.handleImportantConversation(
-      data,
-      channelKey,
-      isAppInForeground: false,
-    );
-  } else if (ChatAnswerNotificationHandler.isChatAnswerData(data)) {
-    // Click-to-talk / chat answers: local BigText + navigate_to (#4375).
-    // Must live in this single background entrypoint — do not re-register a
-    // second onBackgroundMessage handler from NotificationService.
-    await ChatAnswerNotificationHandler.handle(data, channelKey, isAppInForeground: false);
-  }
-}
 
 /// Set once [ServiceManager.init] has run: it refuses a second call, and Try Again on the startup
 /// failure screen re-runs [_init].
@@ -233,23 +155,13 @@ Future<void> _reportBootCrash(
   try {
     await BootJournal.instance.record(kind, 'observed', error: error);
     final breadcrumbs = await BootJournal.instance.breadcrumbs();
-    if (Firebase.apps.isEmpty) {
-      debugPrint('Boot diagnostics: $breadcrumbs');
-      return;
-    }
-    final crashlytics = FirebaseCrashlytics.instance;
-    try {
-      await crashlytics.log('boot_stages: $breadcrumbs');
-    } catch (_) {
-      // A breadcrumb transport failure must not suppress the crash report.
-    }
+    // Myna sends no crash reports anywhere: they stay in the on-phone debug log.
+    debugPrint('Boot diagnostics ($errorOrigin): $breadcrumbs');
     if (details != null) {
-      await crashlytics.recordFlutterError(details);
+      await CrashReporter.instance.reportCrash(details.exception, details.stack ?? StackTrace.current);
     } else {
-      try {
-        await crashlytics.setCustomKey('error_origin', errorOrigin);
-      } catch (_) {}
-      await crashlytics.recordError(error, stack, fatal: fatal);
+      final trace = stack ?? StackTrace.current;
+      fatal ? await CrashReporter.instance.reportCrash(error, trace) : await CrashReporter.instance.reportNonFatal(error, trace);
     }
   } catch (_) {
     // Reporting must not recursively fail startup or the global error handler.
@@ -269,20 +181,19 @@ Future _init() async {
   } catch (error) {
     throw StartupConfigurationError(error);
   }
-  // Myna: no built-in server. Ask for the address before anything talks to a backend.
-  if (await MynaServerSetup.needsServerAddress()) throw const MynaServerAddressRequired();
+  // Myna signs in by pairing with your Myna Server. Read the pairing (the old
+  // Myna app's, on an iPhone that had it) and find the address that answers
+  // before anything talks to the server.
+  if (!await restoreMynaServer()) throw const MynaServerPairingRequired();
   await PhysicalQualification.startupStage('isolation', PhysicalQualification.install);
 
   FlutterForegroundTask.initCommunicationPort();
 
   LimitlessDeviceConnection.realtimeSuppressionPolicy = () => SharedPreferencesUtil().batchModeEnabled;
 
-  // Firebase
-  await PhysicalQualification.startupStage('firebase_init', _ensureFirebaseApp);
-
   if (!PhysicalQualification.enabled) {
     await BootCrashHandlers.install(
-      initialize: CrashlyticsManager.init,
+      initialize: CrashReporter.init,
       flutterError: (details) {
         if (PhysicalQualification.enabled) {
           unawaited(
@@ -311,29 +222,15 @@ Future _init() async {
     );
   }
 
-  if (Env.profile.usesFirebaseAuthEmulator) {
-    await PhysicalQualification.startupStage(
-      'auth_emulator',
-      () => FirebaseAuth.instance.useAuthEmulator(Env.firebaseAuthEmulatorHost, Env.firebaseAuthEmulatorPort),
-    );
-  }
-
   await PhysicalQualification.startupStage('platform_services', PlatformManager.initializeServices);
   await PhysicalQualification.startupStage('notification_locale', NotificationChannelStrings.loadAppLocale);
   await PhysicalQualification.startupStage('notification_service', NotificationService.instance.initialize);
-
-  // Register FCM background message handler
-  if (PlatformManager().isFCMSupported) {
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-  }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
-  // Persisted override must be live before auth resolution and product traffic.
-  BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
   FirstRunLaunch.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
   // local_dev only, and only for a stack on another machine: wait for it before the first backend or
   // Auth-emulator request. On a fresh iPhone install iOS blocks those connections until Local Network
@@ -343,8 +240,6 @@ Future _init() async {
     localDevBuild: kLocalDevProfileBuild,
     physicalQualification: PhysicalQualification.enabled,
     apiBaseUrl: Env.apiBaseUrl,
-    authEmulatorHost: Env.profile.usesFirebaseAuthEmulator ? Env.firebaseAuthEmulatorHost : null,
-    authEmulatorPort: Env.firebaseAuthEmulatorPort,
   );
   if (localDevStack.isNotEmpty) {
     await PhysicalQualification.startupStage(
@@ -384,16 +279,6 @@ Future _init() async {
   }
 
   if (PhysicalQualification.enabled) {
-    final restored = FirebaseAuth.instance.currentUser;
-    if (restored != null && restored.uid != PhysicalQualification.fixtureUid) {
-      throw StateError('Physical qualification refuses a different persisted principal.');
-    }
-    if (restored == null) {
-      await PhysicalQualification.startupStage(
-        'fixture_signin',
-        () => AuthService.instance.signInWithLocalDevToken(uid: PhysicalQualification.fixtureUid),
-      );
-    }
     SharedPreferencesUtil().onboardingCompleted = true;
   }
 
@@ -403,21 +288,15 @@ Future _init() async {
   );
   if (isAuth) {
     OnboardingSyncRuntime.wake();
-    final firebaseUser = FirebaseAuth.instance.currentUser;
-    PlatformManager.instance.analytics.identify(
-      authMethod:
-          firebaseUser == null || firebaseUser.providerData.isEmpty ? null : firebaseUser.providerData.first.providerId,
-      userCreatedAt: firebaseUser?.metadata.creationTime,
-    );
+    PlatformManager.instance.analytics.identify(authMethod: 'myna_server', userCreatedAt: null);
     // Restore onboarding state from server if not already set locally
     // This handles the case where cached credentials are used on startup
     if (!SharedPreferencesUtil().onboardingCompleted) {
       await PhysicalQualification.startupStage('restore_onboarding', AuthService.instance.restoreOnboardingState);
     }
     // Fail-closed cutover gate before product traffic / offline uploads.
-    // Anonymous Firebase sessions are not cutover product owners.
-    final bootstrapUser = FirebaseAuth.instance.currentUser;
-    if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
+    final bootstrapUser = MynaSession.currentUser;
+    if (bootstrapUser != null) {
       await PhysicalQualification.startupStage(
         'bind_owner',
         () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
@@ -441,17 +320,17 @@ Future _init() async {
     });
   }
   if (PhysicalQualification.enabled) {
-    await PhysicalQualification.startupStage('crash_reporter', CrashlyticsManager.init);
+    await PhysicalQualification.startupStage('crash_reporter', CrashReporter.init);
   }
   if (isAuth) {
     PlatformManager.instance.crashReporter.identifyUser(
-      FirebaseAuth.instance.currentUser?.email ?? '',
+      MynaSession.currentUser?.email ?? '',
       SharedPreferencesUtil().fullName,
       SharedPreferencesUtil().uid,
     );
   }
   if (!PhysicalQualification.enabled) {
-    AnalyticsManager().bindIdentity(FirebaseAuth.instance.currentUser?.uid);
+    AnalyticsManager().bindIdentity(MynaSession.currentUid);
   } else {
     FlutterError.onError = (details) {
       unawaited(PhysicalQualification.runtimeEvent('flutter_error', error: details.exception, stack: details.stack));
@@ -502,10 +381,10 @@ Future<void> _start({bool forceFull = false}) async {
       await BootJournal.instance.record('boot', 'completed');
     }
   } catch (error, stack) {
-    if (error is MynaServerAddressRequired) {
-      // Not a failure: the first launch asks for your server, then starts again.
+    if (error is MynaServerPairingRequired) {
+      // Not a failure: the first launch pairs with your Myna Server, then starts again.
       if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'completed');
-      runApp(MynaServerSetupApp(onSaved: () => _start(forceFull: true)));
+      runApp(MynaPairingApp(onPaired: () => _start(forceFull: true)));
       return;
     }
     if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'interrupted');
@@ -678,11 +557,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       await AccountCutoverRuntime.instance.bindAuthenticatedOwner(null);
       return;
     }
+    // Home and away use different addresses: ask them again on every return.
+    await refreshMynaServerAddress();
     // Apply fresh cutover control before waking WAL recovery so a stale
     // legacy/allow projection cannot admit one offline upload.
-    final resumeUser = FirebaseAuth.instance.currentUser;
-    final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
-    await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
+    await AccountCutoverRuntime.instance.bindAuthenticatedOwner(MynaSession.currentUid);
     SyncReconciler.instance.onForeground();
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }

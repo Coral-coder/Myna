@@ -7,14 +7,6 @@ import 'environment_profile.dart';
 abstract class Env {
   static const productionApiBaseUrl = 'https://api.omi.me/';
   static const _apiBaseUrlFromDefine = String.fromEnvironment('OMI_API_BASE_URL');
-  static const firebaseAuthEmulatorHost = String.fromEnvironment(
-    'OMI_FIREBASE_AUTH_EMULATOR_HOST',
-    defaultValue: '127.0.0.1',
-  );
-  static const _firebaseAuthEmulatorPort = String.fromEnvironment(
-    'OMI_FIREBASE_AUTH_EMULATOR_PORT',
-    defaultValue: '9099',
-  );
   // Not final: start-up runs again after the first-launch server setup.
   static late EnvFields _instance;
   static String? _apiBaseUrlOverride;
@@ -145,8 +137,6 @@ abstract class Env {
     return profile.defaultApiBaseUrl;
   }
 
-  static int get firebaseAuthEmulatorPort => int.tryParse(_firebaseAuthEmulatorPort) ?? 9099;
-
   static String get authCallbackScheme => profile.authCallbackScheme;
 
   static String get authRedirectUri => '$authCallbackScheme://auth/callback';
@@ -169,18 +159,6 @@ abstract class Env {
     }
     if (productionFlavor && profile == AppEnvironmentProfile.localDev) {
       throw StateError('The prod flavor cannot use the local_dev profile.');
-    }
-  }
-
-  static void validateFirebaseProject({required String projectId, AppEnvironmentProfile? configuredProfile}) {
-    final effectiveProfile = configuredProfile ?? profile;
-    // Myna: an empty profile project id means "your own project", whichever it is.
-    if (effectiveProfile.firebaseProjectId.isEmpty) return;
-    if (projectId != effectiveProfile.firebaseProjectId) {
-      throw StateError(
-        'Mobile profile ${effectiveProfile.name} requires Firebase project ${effectiveProfile.firebaseProjectId}, '
-        'but the app was initialized with $projectId.',
-      );
     }
   }
 

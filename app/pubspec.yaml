@@ -36,16 +36,6 @@ dependencies:
 
   latlong2: ^0.9.1
 
-  # Firebase
-  firebase_core: 3.13.0
-  firebase_auth: 5.5.3
-  firebase_messaging: 15.2.5
-  firebase_crashlytics: 4.3.2
-
-  # Auth
-  google_sign_in: 6.2.2
-  sign_in_with_apple: ^8.1.0
-
   # Analytics and Support
   intercom_flutter: 9.6.22
   posthog_flutter: ^5.24.0
@@ -178,7 +168,6 @@ dev_dependencies:
   flutter_driver:
     sdk: flutter
   flutter_launcher_icons: 0.13.1
-  google_sign_in_ios: 5.7.5
   flutter_lints: ^4.0.0
   integration_test:
     sdk: flutter
@@ -195,10 +184,6 @@ dev_dependencies:
   # consumes but does not re-export.
   async: ^2.11.0
   stream_channel: ^2.1.4
-  # Direct dev dep for the HomePage timer widget test's Firebase mock:
-  # setupFirebaseCoreMocks lives in firebase_core_platform_interface/test.dart,
-  # which firebase_core depends on but does not re-export.
-  firebase_core_platform_interface: ^5.4.2
   # Direct dev dep for DeviceProvider tests' ConnectivityPlatform fake:
   # connectivity_plus depends on this but does not re-export it.
   connectivity_plus_platform_interface: ^2.0.1
@@ -217,7 +202,6 @@ dev_dependencies:
   flutter_flavorizr: ^2.2.3
   flutter_gen_runner: 5.15.0
   pigeon: ^26.0.1
-  firebase_messaging_platform_interface: ^4.6.5
 
 flutter_launcher_icons:
   android: true
@@ -228,12 +212,8 @@ flutter_launcher_icons:
   image_path: "assets/images/app_launcher_icon.png"
 
 flutter:
-  # Flutter 3.44 turned Swift Package Manager on by default for iOS/macOS.
-  # firebase_crashlytics 4.3.2 is built against firebase_core 3.11.0 while
-  # firebase_messaging 15.2.5 is built against 3.13.0, so SPM cannot resolve a
-  # single `flutterfire` package version and every iOS archive fails. CocoaPods
-  # tolerates the skew. Re-enable once the Firebase plugin versions are aligned;
-  # Flutter will eventually stop honouring this. https://github.com/BasedHardware/omi/issues/11676
+  # Flutter 3.44 turned Swift Package Manager on by default for iOS/macOS. The
+  # iOS project is built with CocoaPods (ios/Podfile), so keep SPM off.
   config:
     enable-swift-package-manager: false
   generate: true

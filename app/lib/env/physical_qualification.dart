@@ -134,7 +134,6 @@ class PhysicalQualification {
         api.hasQuery ||
         api.hasFragment ||
         api.path != '/' ||
-        !isPrivateLiteral(Env.firebaseAuthEmulatorHost) ||
         !fixtureUid.startsWith('omi-physical-fixture-')) {
       throw StateError('Physical qualification requires literal private endpoints and a synthetic principal.');
     }
@@ -143,16 +142,12 @@ class PhysicalQualification {
     // startup flags below; HttpOverrides alone cannot contain native traffic.
     HttpOverrides.global = PhysicalQualificationHttpOverrides({
       '${api.host}:${api.port}',
-      '${Env.firebaseAuthEmulatorHost}:${Env.firebaseAuthEmulatorPort}',
     });
     final native =
         await const MethodChannel('omi/physical_qualification').invokeMapMethod<String, dynamic>('isolation');
     if (native == null ||
-        !(native['bundle_id'] as String? ?? '').contains('.capture-qualification.') ||
-        native['firebase_messaging_auto_init'] != false ||
-        native['firebase_crashlytics_collection'] != false ||
-        native['firebase_data_collection'] != false) {
-      throw StateError('Physical qualification requires a separate bundle and disabled native Firebase collection.');
+        !(native['bundle_id'] as String? ?? '').contains('.capture-qualification.')) {
+      throw StateError('Physical qualification requires a separate bundle.');
     }
     if ([Env.posthogApiKey, Env.intercomAppId, Env.intercomIOSApiKey, Env.intercomAndroidApiKey]
         .any((value) => value != null && value.isNotEmpty)) {

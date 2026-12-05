@@ -1,4 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -36,12 +35,7 @@ class _NameWidgetState extends State<NameWidget> {
   static String _prefill() {
     final given = SharedPreferencesUtil().givenName.trim();
     if (given.isNotEmpty) return given;
-    try {
-      final display = FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '';
-      return display.isEmpty ? '' : display.split(RegExp(r'\s+')).first;
-    } catch (_) {
-      return ''; // Firebase not set up (tests): an empty field.
-    }
+    return '';
   }
 
   @override

@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/myna/myna_session.dart';
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/http/api/chat_receipts.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -250,12 +250,12 @@ Future<bool> openEditReceiptTarget(
       }
       if (memory == null) {
         // Older than the loaded page: walk the owner-wide index like a deep link does.
-        final uid = FirebaseAuth.instance.currentUser?.uid;
+        final uid = MynaSession.currentUid;
         if (uid == null) return false;
         memory = await resolveIndexedMemoryById(
           id,
           uid: uid,
-          ownerIsCurrent: () => FirebaseAuth.instance.currentUser?.uid == uid,
+          ownerIsCurrent: () => MynaSession.currentUid == uid,
         );
       }
       if (!context.mounted || memory == null) return false;

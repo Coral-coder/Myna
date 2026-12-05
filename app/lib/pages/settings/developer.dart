@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/myna/myna_features.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/settings/developer_firmware_flash_page.dart';
 import 'package:omi/pages/settings/developer_mcp_section.dart';
@@ -67,7 +68,7 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
     return const Rect.fromLTWH(0, 0, 100, 100);
   }
 
-  /// Asks before throwing away unsaved webhook or backend URL edits. Resolves whether the page may close.
+  /// Asks before throwing away unsaved webhook edits. Resolves whether the page may close.
   Future<bool> _confirmDiscard(DeveloperModeProvider provider) async {
     final l10n = context.l10n;
     final discard = await showOmiConfirm(
@@ -202,22 +203,6 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
               ],
             ),
           ),
-      ],
-    );
-  }
-
-  Widget _buildCustomBackendUrl(DeveloperModeProvider provider) {
-    return OmiSettingsGroup(
-      header: context.l10n.customBackendUrlTitle,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(OmiSpacing.md),
-          child: _DeveloperTextField(
-            controller: provider.customBackendUrl,
-            label: context.l10n.backendUrlLabel,
-            hint: 'https://',
-          ),
-        ),
       ],
     );
   }
@@ -378,6 +363,7 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
               body: ListView(
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.xxl),
                 children: [
+                  if (MynaFeatures.developerApi) ...[
                   // Agent setup leads: most people open this page to connect Claude, ChatGPT or
                   // Codex, and the web developer home is where prompts and keys live.
                   OmiSettingsGroup(
@@ -404,17 +390,17 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
                     ],
                   ),
                   const SizedBox(height: OmiSpacing.xxl),
+                  ],
                   _buildDebugLogs(),
                   const SizedBox(height: OmiSpacing.xxl),
-                  const DeveloperApiKeysSection(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  const DeveloperMcpSection(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  // Myna: the backend URL is editable in release builds too.
-                  _buildCustomBackendUrl(provider),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  _buildWebhooks(provider),
-                  const SizedBox(height: OmiSpacing.xxl),
+                  if (MynaFeatures.developerApi) ...[
+                    const DeveloperApiKeysSection(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    const DeveloperMcpSection(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    _buildWebhooks(provider),
+                    const SizedBox(height: OmiSpacing.xxl),
+                  ],
                   _buildExperimental(provider),
                   _buildFirmware(),
                 ],

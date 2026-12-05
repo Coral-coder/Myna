@@ -1,32 +1,33 @@
 import 'package:omi/env/physical_qualification.dart';
 import 'package:flutter/material.dart';
 
-import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:intercom_flutter/intercom_flutter.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
 import 'package:omi/utils/debug_log_manager.dart';
+import 'package:omi/utils/debugging/crash_reporter.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-class CrashlyticsTalkerObserver extends TalkerObserver {
-  CrashlyticsTalkerObserver();
+/// Sends errors the logger sees to Myna's on-phone crash log.
+class CrashReportTalkerObserver extends TalkerObserver {
+  CrashReportTalkerObserver();
 
   @override
   void onError(err) {
     if (PhysicalQualification.enabled) return;
-    FirebaseCrashlytics.instance.recordError(err.error, err.stackTrace, reason: err.message);
+    CrashReporter.instance.reportNonFatal(err.error, err.stackTrace ?? StackTrace.current);
   }
 
   @override
   void onException(err) {
     if (PhysicalQualification.enabled) return;
-    FirebaseCrashlytics.instance.recordError(err.exception, err.stackTrace, reason: err.message);
+    CrashReporter.instance.reportNonFatal(err.exception, err.stackTrace ?? StackTrace.current);
   }
 }
 
 class Logger {
-  final crashlyticsTalkerObserver = CrashlyticsTalkerObserver();
-  late final talker = TalkerFlutter.init(observer: crashlyticsTalkerObserver);
+  final crashReportTalkerObserver = CrashReportTalkerObserver();
+  late final talker = TalkerFlutter.init(observer: crashReportTalkerObserver);
 
   Logger._();
 

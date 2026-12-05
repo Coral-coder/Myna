@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'package:omi/myna/myna_session.dart';
 import 'package:omi/env/env.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:omi/env/environment_profile.dart';
@@ -15,7 +15,7 @@ import 'package:omi/utils/platform/platform_service.dart';
 /// migration flag is off; sending still no-ops until observations are enqueued.
 void installClientTelemetryTransport() {
   final telemetry = ClientTelemetry.instance;
-  telemetry.ownerId = () => FirebaseAuth.instance.currentUser?.uid;
+  telemetry.ownerId = () => MynaSession.currentUid;
   telemetry.platform = () {
     if (PlatformService.isIOS) return 'ios';
     if (PlatformService.isAndroid) return 'android';
@@ -30,9 +30,7 @@ void installClientTelemetryTransport() {
   };
   telemetry.outbox.attachStore(FileTelemetryStore(getApplicationSupportDirectory));
   telemetry.outbox.tokenFor = (ownerId, {required bool forceRefresh}) async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null || user.uid != ownerId) return null;
-    if (forceRefresh) return user.getIdToken(true);
+    if (MynaSession.currentUid != ownerId) return null;
     return AuthService.instance.getIdToken();
   };
   telemetry.outbox.post = _postBatch;

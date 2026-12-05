@@ -1,22 +1,15 @@
-// Platform-aware notification service with FCM implementation
-// FCM Implementation: Full Firebase Cloud Messaging support (iOS, Android)
+// Myna's notification service: local notifications only. There is no push
+// service (no Firebase Cloud Messaging).
 
 import 'package:omi/services/notifications/notification_interface.dart';
-import 'package:omi/services/notifications/notification_service_fcm.dart' as fcm;
+import 'package:omi/services/notifications/notification_service_local.dart' as local;
 
-/// Factory function to create the notification service
-NotificationInterface _createPlatformNotificationService() {
-  return fcm.createNotificationService();
-}
-
-/// Singleton notification service instance
-/// Automatically selects the correct platform-specific implementation
+/// Singleton notification service instance.
 class NotificationService {
   static NotificationInterface? _instance;
 
-  /// Get the singleton notification service instance
   static NotificationInterface get instance {
-    _instance ??= _createPlatformNotificationService();
+    _instance ??= local.createNotificationService();
     return _instance!;
   }
 

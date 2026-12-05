@@ -37,7 +37,7 @@ import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/speech_profile_enroll_events.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
-import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/crash_reporter.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/utils/analytics/background_checkpoint_store.dart';
 
@@ -118,18 +118,18 @@ class AnalyticsManager {
   void setSessionContext(String sessionId, {bool foreground = true}) {
     _eventContext['app_session_id'] = sessionId;
     try {
-      CrashlyticsManager.instance.setUserAttribute('app_session_id', sessionId);
+      CrashReporter.instance.setUserAttribute('app_session_id', sessionId);
     } catch (_) {}
     _eventContext['app_state'] = foreground ? 'foreground' : 'background';
     try {
-      CrashlyticsManager.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
+      CrashReporter.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
     } catch (_) {}
   }
 
   void setForeground(bool foreground) {
     _eventContext['app_state'] = foreground ? 'foreground' : 'background';
     try {
-      CrashlyticsManager.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
+      CrashReporter.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
     } catch (_) {}
   }
 
@@ -155,7 +155,7 @@ class AnalyticsManager {
     _pendingTimedEvents.clear();
     _eventContext.remove('app_session_id');
     try {
-      CrashlyticsManager.instance.setUserAttribute('app_session_id', '');
+      CrashReporter.instance.setUserAttribute('app_session_id', '');
     } catch (_) {}
     _settledDistinctId = null;
     unawaited(_preferences.saveString('device_health_identity', identity ?? ''));
@@ -233,7 +233,7 @@ class AnalyticsManager {
 
   static void _reportHealth() {
     try {
-      CrashlyticsManager.instance.setUserAttribute('mobile_telemetry_health', jsonEncode(healthSnapshot));
+      CrashReporter.instance.setUserAttribute('mobile_telemetry_health', jsonEncode(healthSnapshot));
     } catch (_) {}
   }
 

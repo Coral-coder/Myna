@@ -21,6 +21,7 @@ import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/myna/myna_pairing.dart';
 import 'package:omi/utils/app_channel.dart';
 import 'package:omi/utils/jwt_expiry.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
@@ -155,54 +156,27 @@ Future<String> getAuthHeader({
     throw AuthTokenUnavailableException(const AuthTokenMissingUser());
   }
 
-  final storedToken = SharedPreferencesUtil().authToken;
-  // The token's own exp outranks the cached copy: #11694 saw clients present a
-  // three-day-dead token because the cached expiry had advanced without it.
-  final expiry =
-      jwtExpiry(storedToken) ?? DateTime.fromMillisecondsSinceEpoch(SharedPreferencesUtil().tokenExpirationTime);
-  bool hasAuthToken = storedToken.isNotEmpty;
-
-  bool isExpirationDateValid = !(expiry.isBefore(DateTime.now()) ||
-      expiry.isAtSameMomentAs(DateTime.fromMillisecondsSinceEpoch(0)) ||
-      (expiry.isBefore(DateTime.now().add(const Duration(minutes: 5))) && expiry.isAfter(DateTime.now())));
-
-  if (!hasAuthToken || !isExpirationDateValid) {
-    final refreshResult = await service.refreshIdToken();
-    ensureCurrentOwner();
-    switch (refreshResult) {
-      case AuthTokenSuccess(:final token):
-        SharedPreferencesUtil().authToken = token;
-        break;
-      case AuthTokenTransientFailure():
-        if (expiry.isBefore(DateTime.now())) {
-          // Preserve a still-valid token during transient refresh trouble, but
-          // never reuse one whose expiration has already passed.
-          SharedPreferencesUtil().authToken = '';
-        }
-        break;
-      case AuthTokenMissingUser():
-        throw AuthTokenUnavailableException(refreshResult);
-      case AuthTokenMissingToken():
-        if (expireTerminalSession) {
-          await service.expireSession(
-            const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken),
-          );
-        }
-        throw AuthTokenUnavailableException(refreshResult);
-      case AuthTokenTerminalFailure(:final code):
-        if (expireTerminalSession) {
-          await service.expireSession(
-            AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
-          );
-        }
-        throw AuthTokenUnavailableException(refreshResult);
-    }
-    hasAuthToken = SharedPreferencesUtil().authToken.isNotEmpty;
-    if (!hasAuthToken) throw AuthTokenUnavailableException(refreshResult);
+  // Myna: the token is the Myna Server pairing token, which doesn't expire.
+  final refreshResult = await service.refreshIdToken();
+  ensureCurrentOwner();
+  switch (refreshResult) {
+    case AuthTokenSuccess(:final token):
+      return 'Bearer $token';
+    case AuthTokenMissingToken():
+      if (expireTerminalSession) {
+        await service.expireSession(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken));
+      }
+      throw AuthTokenUnavailableException(refreshResult);
+    case AuthTokenTerminalFailure(:final code):
+      if (expireTerminalSession) {
+        await service.expireSession(
+          AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
+        );
+      }
+      throw AuthTokenUnavailableException(refreshResult);
+    case _:
+      throw AuthTokenUnavailableException(refreshResult);
   }
-
-  if (!hasAuthToken) throw AuthTokenUnavailableException(const AuthTokenMissingToken());
-  return 'Bearer ${SharedPreferencesUtil().authToken}';
 }
 
 /// Builds common headers for API and WebSocket requests
@@ -301,17 +275,17 @@ bool _isRequiredAuthCheck(String url) {
   return false;
 }
 
-/// Omi credentials are scoped to Omi-owned product API authorities. Hostname
-/// parsing avoids substring matches such as `api.omi.me.attacker.example`.
-/// A debug hermetic journey may additionally trust its registered loopback
-/// fixture; that registry stays empty for user-configured overrides.
+/// The pairing token goes only to the paired Myna Server's own addresses
+/// (same host and port; http and ws included, since the server is on your
+/// own network). Hostname parsing avoids substring matches such as
+/// `myna-server.attacker.example`. Nothing goes to Omi's cloud. A debug
+/// hermetic journey may additionally trust its registered loopback fixture.
 @visibleForTesting
 bool shouldAttachOmiCredentials(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null || uri.host.isEmpty) return false;
   if (Env.debugTrustedFixtureAuthority(uri)) return true;
-  if (!{'https', 'wss'}.contains(uri.scheme.toLowerCase())) return false;
-  return {'api.omi.me', 'api.omiapi.com'}.contains(uri.host.toLowerCase());
+  return MynaServer.instance.isServerUrl(url);
 }
 
 /// Central guard for callers that historically requested auth unconditionally.

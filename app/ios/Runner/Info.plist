@@ -102,6 +102,15 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Myna connects to your Myna Server on your own network to transcribe and write notes there.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -118,10 +127,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>h.omi.me</string>
+			<string>com.lightwave.myna.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>$(GOOGLE_REVERSE_CLIENT_ID)</string>
+				<string>myna</string>
 			</array>
 		</dict>
 		<dict>

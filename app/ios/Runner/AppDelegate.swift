@@ -231,6 +231,7 @@ final class QuickActionsIconPatcher: NSObject {
     let messenger = engineBridge.applicationRegistrar.messenger()
     OmiPostHogSetup.register(messenger: messenger)
     MynaBeeKeychain.register(messenger: messenger)
+    MynaServerPairing.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {
@@ -283,7 +284,7 @@ final class QuickActionsIconPatcher: NSObject {
     if #available(iOS 16.1, *) {
       liveActivityManager = LiveActivityManager(messenger: messenger)
     }
-    #if compiler(>=6.4)
+    #if MYNA_SIRI_ENABLED && compiler(>=6.4)
     if #available(iOS 16.0, *),
        let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OmiShortcutsButton") {
       registrar.register(OmiShortcutsButtonFactory(), withId: "omi/shortcuts_button")
@@ -355,13 +356,7 @@ final class QuickActionsIconPatcher: NSObject {
           result(FlutterMethodNotImplemented)
           return
         }
-        let info = Bundle.main.infoDictionary ?? [:]
-        result([
-          "bundle_id": Bundle.main.bundleIdentifier ?? "",
-          "firebase_messaging_auto_init": info["FirebaseMessagingAutoInitEnabled"] ?? NSNull(),
-          "firebase_crashlytics_collection": info["FirebaseCrashlyticsCollectionEnabled"] ?? NSNull(),
-          "firebase_data_collection": info["FirebaseDataCollectionDefaultEnabled"] ?? NSNull()
-        ])
+        result(["bundle_id": Bundle.main.bundleIdentifier ?? ""])
       }
 
       
@@ -1679,5 +1674,84 @@ enum MynaBeeKeychain {
     guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
           let rows = items as? [[String: Any]] else { return [] }
     return rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter(isBeeAccount)
+  }
+}
+
+
+/// The Myna Server pairing, kept exactly where the Swift Myna app keeps it
+/// (Myna/Engine/HomeServer.swift), so a phone that was already paired stays
+/// paired: the addresses in UserDefaults under "myna.server.url" (one per
+/// line) and the token in the Keychain, service "com.lightwave.myna.server",
+/// account "token".
+enum MynaServerPairing {
+  static let urlKey = "myna.server.url"
+  static let keychainService = "com.lightwave.myna.server"
+  static let account = "token"
+
+  static func register(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "com.lightwave.myna/server_pairing", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        switch call.method {
+        case "read":
+          let urls = (UserDefaults.standard.string(forKey: urlKey) ?? "")
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+          let token = readToken()
+          if urls.isEmpty || token.isEmpty {
+            result(nil)
+          } else {
+            result(["urls": urls, "token": token])
+          }
+        case "write":
+          let args = call.arguments as? [String: Any]
+          guard let urls = args?["urls"] as? [String], !urls.isEmpty,
+                let token = args?["token"] as? String, token.count >= 16 else {
+            result(FlutterError(code: "BAD_PAIRING", message: "A pairing needs addresses and a token.", details: nil))
+            return
+          }
+          UserDefaults.standard.set(urls.joined(separator: "\n"), forKey: urlKey)
+          let status = writeToken(token)
+          if status == errSecSuccess {
+            result(nil)
+          } else {
+            result(FlutterError(code: "KEYCHAIN", message: "Keychain status \(status)", details: nil))
+          }
+        case "clear":
+          UserDefaults.standard.removeObject(forKey: urlKey)
+          _ = writeToken("")
+          result(nil)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+  }
+
+  private static var baseQuery: [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: account,
+    ]
+  }
+
+  /// The same query HomeServer.readToken uses.
+  static func readToken() -> String {
+    var query = baseQuery
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+          let data = item as? Data, let value = String(data: data, encoding: .utf8) else { return "" }
+    return value
+  }
+
+  /// The same write HomeServer.writeToken does: delete, then add.
+  @discardableResult
+  static func writeToken(_ value: String) -> OSStatus {
+    SecItemDelete(baseQuery as CFDictionary)
+    guard !value.isEmpty else { return errSecSuccess }
+    var add = baseQuery
+    add[kSecValueData as String] = Data(value.utf8)
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+    return SecItemAdd(add as CFDictionary, nil)
   }
 }
