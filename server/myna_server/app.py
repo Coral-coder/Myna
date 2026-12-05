@@ -1511,4 +1511,37 @@ def create_app(
     def browse_note(id: str, _: None = Depends(paired)) -> str:
         return browse.note_page(store, id)
 
+    # The Omi app's own API (conversations, memories, tasks, chat, live
+    # listening), answered from this server's own store. See omi_api.py.
+    from . import omi_api
+
+    def omi_answer(question: str, history: list[dict]) -> dict:
+        began = time.perf_counter()
+        lookup = getattr(app.state, "web_lookup", web.lookup)
+        embed = embedder.embed if chosen(embedder) and hasattr(embedder, "embed") else None
+        shell = recall.run_shell if config.shell_enabled else None
+        mcp = mcp_hub() if config.mcp_servers else None
+        try:
+            result = ask.answer(store, writer.generate, lookup, question, history, embed, shell, mcp)
+        except Exception as error:
+            note("generate", writer.name, time.perf_counter() - began, str(error), failed=True)
+            raise
+        stats["generated"] += 1
+        note("generate", writer.name, time.perf_counter() - began, f"Omi chat: {question} → {result['reply']}")
+        return result
+
+    omi_api.register(
+        app,
+        store=store,
+        paired=paired,
+        token=lambda: config.token,
+        allowed=lambda host: _allowed(host, allow_lan),
+        hear=hear,
+        level=level,
+        answer=omi_answer,
+        engine_name=lambda: transcriber.name,
+        note=note,
+        stats=stats,
+    )
+
     return app
