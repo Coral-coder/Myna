@@ -1,3 +1,73 @@
+# Myna (Flutter app, built on Omi)
+
+This folder is the new Myna: Omi's open-source mobile app with Myna's identity
+(bundle id `com.lightwave.myna`, name Myna, Myna's icon, team `9BQDEVHKJZ`) and
+Myna's Bee bracelet support, including encrypted Bee firmware 0.6.1 and later.
+It talks to your own self-hosted Omi backend and your own Firebase project.
+The Swift Myna sources at the repo root stay in place until this app is tested.
+
+NOTICE: this app is based on Omi by Based Hardware
+(https://github.com/BasedHardware/omi), used under the MIT License. Omi's
+license is in [LICENSE](LICENSE); its copyright notice must stay with the code.
+
+## What you supply
+
+1. **Your Firebase iOS config.** In your own Firebase project (the one your
+   backend checks sign-ins against), add an iOS app with bundle id
+   `com.lightwave.myna`, enable the sign-in providers you use (Apple, Google),
+   and download its `GoogleService-Info.plist`. Then, from `app/`:
+
+   ```bash
+   bash scripts/myna_configure_firebase.sh /path/to/GoogleService-Info.plist
+   ```
+
+   That writes `ios/Runner/GoogleService-Info.plist`, `ios/Config/{Prod,Dev}/`,
+   `lib/firebase_options_prod.dart` and the Google sign-in URL scheme in
+   `ios/Flutter/Custom.xcconfig`. None of these are committed, except
+   `Custom.xcconfig`, which only holds the reverse client id: keep your edit
+   to it local.
+
+2. **Your server address.** The release build has no built-in server. Either
+   pass it to the script as a second argument (it goes in `app/.env` as
+   `API_BASE_URL`, which is not committed), or leave it out: on first launch
+   Myna asks for it. You can change it any time in Settings, Developer,
+   Backend URL (shown in release builds too). Public addresses must be HTTPS.
+
+## Build
+
+```bash
+cd app
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter run --release --flavor prod    # or open ios/Runner.xcworkspace, scheme prod
+```
+
+Use Flutter 3.44.5 (what Omi's CI pins). Always build the `prod` flavor: it is
+`com.lightwave.myna`. The `dev` flavor (`com.lightwave.myna.dev`) is Omi's
+local-emulator setup.
+
+## Bee bracelet
+
+- Because the bundle id and team are the same as the Swift Myna, this app reads
+  the Bee keys Myna saved in the Keychain (service `com.lightwave.myna`, accounts
+  `bee.token.<device id>` and `bee.key.<device id>`). A bracelet Myna already
+  set up connects with no prompt. This only works when this build replaces the
+  installed Myna (same bundle id, same team); a fresh install on another phone
+  starts empty.
+- Otherwise: Device settings, Bee audio key. Fetch the key with your Bee login
+  (session token plus recovery passphrase), or paste it. A key saved here is
+  also written back in Myna's Keychain format.
+- Details of the encrypted firmware support: the Bee files under
+  `lib/services/devices/` and `lib/pages/settings/device/bee_audio_key_page.dart`.
+
+## Continuous integration
+
+`.github/workflows/flutter-ios-build.yml` builds this app for the iOS
+simulator on every pull request (no signing, no upload) and runs the Bee unit
+tests. It uses Omi's fake local Firebase config only so the project compiles.
+
+---
+
 # Omi App
 
 The Omi App is a Flutter-based mobile application that serves as the companion app for Omi devices. This app enables users to interact with their Omi device, manage apps, and customize their experience.
