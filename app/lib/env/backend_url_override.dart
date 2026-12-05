@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 import 'package:omi/env/env.dart';
 
 final class BackendUrlOverride {
@@ -24,7 +22,8 @@ final class BackendUrlOverride {
     return BackendUrlOverride._(uri.replace(path: normalizedPath).toString());
   }
 
-  static bool restore(String persistedUrl, {bool runtimeAllowed = !kReleaseMode}) {
+  // Myna: the backend URL is a user setting in every build type, release included.
+  static bool restore(String persistedUrl, {bool runtimeAllowed = true}) {
     if (!runtimeAllowed) {
       Env.clearApiBaseUrlOverride();
       return false;

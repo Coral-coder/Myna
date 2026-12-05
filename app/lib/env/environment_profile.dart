@@ -28,10 +28,14 @@ enum AppEnvironmentProfile {
     usesFirebaseAuthEmulator: false,
     allowsProductionData: true,
   ),
+  // Myna's release profile: your own self-hosted Omi backend and your own
+  // Firebase project. No server is built in; the address comes from the app's
+  // Backend URL setting (or API_BASE_URL / OMI_API_BASE_URL at build time), and
+  // any Firebase project is accepted (the one in your GoogleService-Info.plist).
   production(
     name: 'production',
-    defaultApiBaseUrl: 'https://api.omi.me/',
-    firebaseProjectId: 'based-hardware',
+    defaultApiBaseUrl: '',
+    firebaseProjectId: '',
     authCallbackScheme: 'omi',
     usesFirebaseAuthEmulator: false,
     allowsProductionData: true,

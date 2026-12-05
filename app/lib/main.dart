@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/myna/server_setup.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
@@ -268,6 +269,8 @@ Future _init() async {
   } catch (error) {
     throw StartupConfigurationError(error);
   }
+  // Myna: no built-in server. Ask for the address before anything talks to a backend.
+  if (await MynaServerSetup.needsServerAddress()) throw const MynaServerAddressRequired();
   await PhysicalQualification.startupStage('isolation', PhysicalQualification.install);
 
   FlutterForegroundTask.initCommunicationPort();
@@ -499,6 +502,12 @@ Future<void> _start({bool forceFull = false}) async {
       await BootJournal.instance.record('boot', 'completed');
     }
   } catch (error, stack) {
+    if (error is MynaServerAddressRequired) {
+      // Not a failure: the first launch asks for your server, then starts again.
+      if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'completed');
+      runApp(MynaServerSetupApp(onSaved: () => _start(forceFull: true)));
+      return;
+    }
     if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'interrupted');
     if (PhysicalQualification.enabled) {
       unawaited(PhysicalQualification.runtimeEvent('startup_error', error: error, stack: stack));

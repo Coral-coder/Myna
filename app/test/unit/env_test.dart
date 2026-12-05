@@ -92,14 +92,13 @@ void main() {
       expect(AppEnvironmentProfile.forFlavor(productionFlavor: false), AppEnvironmentProfile.localDev);
     });
 
-    test('production iOS config keeps the production Google redirect client id', () {
+    test('Myna release config carries no Omi Google client id', () {
       final prodConfig = File('ios/Flutter/prodRelease.xcconfig').readAsStringSync();
 
-      expect(
-        prodConfig,
-        contains('GOOGLE_REVERSE_CLIENT_ID=com.googleusercontent.apps.208440318997-ukinsq3sijhcetkhr26ssqp1terbq7as'),
-      );
-      expect(prodConfig, isNot(contains('GOOGLE_REVERSE_CLIENT_ID=com.googleusercontent.apps.1031333818730-')));
+      // Google sign-in's URL scheme comes from your own GoogleService-Info.plist
+      // (scripts/myna_configure_firebase.sh writes it to Custom.xcconfig).
+      expect(prodConfig, isNot(contains('GOOGLE_REVERSE_CLIENT_ID=')));
+      expect(prodConfig, contains('BUNDLE_DISPLAY_NAME=Myna'));
     });
   });
 
@@ -130,17 +129,13 @@ void main() {
       );
     });
 
-    test('production startup rejects legacy Beta, dev, staging, and arbitrary endpoints', () {
-      for (final endpoint in [
-        'https://api-beta.omi.me/',
-        'https://api.omi.dev/',
-        'https://staging.example.test/',
-        'https://arbitrary.example.test/',
-        // Widening local_dev must not widen the production family. A tailnet
-        // is private to its owner, which is the whole reason local_dev takes
-        // one -- and the whole reason a shipped build must not.
-        'https://device.tailnet-abc123.ts.net/',
-      ]) {
+    test('Myna release startup takes your own server, or none yet', () {
+      // Myna has no built-in server: any http(s) address is yours to choose,
+      // and an empty one means the app asks for it on first launch.
+      for (final endpoint in ['', 'https://myna.example.test/', 'http://192.168.1.20:8080/']) {
+        validateApplicationStartupRouting(environment: Environment.prod, configuredApiBaseUrl: endpoint);
+      }
+      for (final endpoint in ['ftp://myna.example.test/', 'not a url']) {
         expect(
           () => validateApplicationStartupRouting(environment: Environment.prod, configuredApiBaseUrl: endpoint),
           throwsStateError,

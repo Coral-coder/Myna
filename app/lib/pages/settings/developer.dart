@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:file_picker/file_picker.dart';
@@ -216,7 +215,7 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
           child: _DeveloperTextField(
             controller: provider.customBackendUrl,
             label: context.l10n.backendUrlLabel,
-            hint: 'https://omi.example.com/',
+            hint: 'https://',
           ),
         ),
       ],
@@ -411,7 +410,9 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
                   const SizedBox(height: OmiSpacing.xxl),
                   const DeveloperMcpSection(),
                   const SizedBox(height: OmiSpacing.xxl),
-                  if (!kReleaseMode) ...[_buildCustomBackendUrl(provider), const SizedBox(height: OmiSpacing.xxl)],
+                  // Myna: the backend URL is editable in release builds too.
+                  _buildCustomBackendUrl(provider),
+                  const SizedBox(height: OmiSpacing.xxl),
                   _buildWebhooks(provider),
                   const SizedBox(height: OmiSpacing.xxl),
                   _buildExperimental(provider),

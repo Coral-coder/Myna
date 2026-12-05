@@ -15,7 +15,8 @@ abstract class Env {
     'OMI_FIREBASE_AUTH_EMULATOR_PORT',
     defaultValue: '9099',
   );
-  static late final EnvFields _instance;
+  // Not final: start-up runs again after the first-launch server setup.
+  static late EnvFields _instance;
   static String? _apiBaseUrlOverride;
   static bool isTestFlight = false;
 
@@ -48,6 +49,14 @@ abstract class Env {
   }
 
   static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;
+
+  /// Whether this build was given a server address at build time (OMI_API_BASE_URL
+  /// or API_BASE_URL in .env). Myna has no default server otherwise.
+  static bool get hasBuildTimeApiBaseUrl {
+    if (_apiBaseUrlFromDefine.isNotEmpty) return true;
+    final configured = _instance.apiBaseUrl;
+    return configured != null && configured.trim().isNotEmpty;
+  }
 
   static void clearApiBaseUrlOverride() {
     _apiBaseUrlOverride = null;
@@ -165,6 +174,8 @@ abstract class Env {
 
   static void validateFirebaseProject({required String projectId, AppEnvironmentProfile? configuredProfile}) {
     final effectiveProfile = configuredProfile ?? profile;
+    // Myna: an empty profile project id means "your own project", whichever it is.
+    if (effectiveProfile.firebaseProjectId.isEmpty) return;
     if (projectId != effectiveProfile.firebaseProjectId) {
       throw StateError(
         'Mobile profile ${effectiveProfile.name} requires Firebase project ${effectiveProfile.firebaseProjectId}, '
@@ -202,6 +213,16 @@ abstract class Env {
       final uri = Uri.tryParse(normalized);
       if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
         throw StateError('Profile local_prod requires a valid http(s) API endpoint.');
+      }
+      return;
+    }
+
+    if (effectiveProfile == AppEnvironmentProfile.production) {
+      // Myna: no built-in server. Empty means the app asks for one at launch.
+      if (normalized.isEmpty) return;
+      final uri = Uri.tryParse(normalized);
+      if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
+        throw StateError('API_BASE_URL must be an http(s) address of your Myna server.');
       }
       return;
     }

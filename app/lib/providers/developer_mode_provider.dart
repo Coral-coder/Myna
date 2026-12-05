@@ -1,10 +1,11 @@
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/backend_url_override.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/flavors.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/providers/base_provider.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
@@ -226,7 +227,7 @@ class DeveloperModeProvider extends BaseProvider {
     return _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
   }
 
-  /// Saves webhook URLs and, outside release builds, the custom backend URL. Resolves whether
+  /// Saves webhook URLs and the backend URL (a setting in every build, release included). Resolves whether
   /// they were saved.
   Future<bool> saveSettings() async {
     if (savingSettingsLoading) return false;
@@ -235,10 +236,14 @@ class DeveloperModeProvider extends BaseProvider {
     // Decided before the audio interval default below, which is not an edit.
     final webhooksToSave = _webhookFields.keys.where(_savesWebhook).toSet();
 
-    if (!kReleaseMode) {
+    {
       try {
         final rawBackendUrl = customBackendUrl.text.trim();
         final normalizedBackendUrl = rawBackendUrl.isEmpty ? '' : BackendUrlOverride.parse(rawBackendUrl).url;
+        // Myna has no built-in server: an empty value would leave it with nowhere to talk to.
+        if (normalizedBackendUrl.isEmpty && F.env == Environment.prod && !Env.hasBuildTimeApiBaseUrl) {
+          throw const FormatException('Enter your server address. Myna has no default server.');
+        }
         prefs.customBackendUrl = normalizedBackendUrl;
         _savedCustomBackendUrl = normalizedBackendUrl;
         customBackendUrl.text = normalizedBackendUrl;
