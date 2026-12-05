@@ -60,18 +60,12 @@ jobs:
       - name: flutter pub get
         run: flutter pub get
 
-      # Compile-only inputs. The fake local Firebase config stands in for yours,
-      # and API_BASE_URL is left empty: Myna has no built-in server.
+      # Compile-only inputs. API_BASE_URL is empty: Myna signs in by pairing
+      # with your Myna Server and uses the address that pairing gives.
       - name: Prepare compile inputs
         run: |
-          mkdir -p ios/Config/Dev ios/Config/Prod
-          cp lib/firebase_options_local.dart lib/firebase_options_dev.dart
-          cp lib/firebase_options_local.dart lib/firebase_options_prod.dart
-          cp setup/prebuilt/GoogleService-Info-Local.plist ios/Config/Dev/GoogleService-Info.plist
-          cp setup/prebuilt/GoogleService-Info-Local.plist ios/Config/Prod/GoogleService-Info.plist
-          cp setup/prebuilt/GoogleService-Info-Local.plist ios/Runner/GoogleService-Info.plist
-          printf 'API_BASE_URL=\nUSE_WEB_AUTH=true\nUSE_AUTH_CUSTOM_TOKEN=true\nSTAGING_API_URL=\n' > .dev.env
-          : > .env
+          printf 'API_BASE_URL=\n' > .dev.env
+          printf 'API_BASE_URL=\n' > .env
 
       - name: Generate code (build_runner)
         run: dart run build_runner build --delete-conflicting-outputs
