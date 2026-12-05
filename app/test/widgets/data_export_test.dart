@@ -174,7 +174,6 @@ void main() {
     harness.exportDir = Directory.systemTemp.createTempSync('omi-export-widget-');
     harness.authService = AuthService.forTesting(
       tokenGateway: _ExportTokenGateway(harness),
-      refreshDelay: (_) async {},
     );
     DataExport.exportInProgress.value = false;
     DataExport.debugClearRetainedExportDirectory();

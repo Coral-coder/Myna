@@ -78,7 +78,7 @@ void main() {
       requestId: '89abcde0-0000-4000-8000-000000000000',
       intervalId: 'deafbee0-0000-4000-8000-000000000000',
     );
-    final auth = AuthService.forTesting(tokenGateway: _Gateway(), refreshDelay: (_) async {});
+    final auth = AuthService.forTesting(tokenGateway: _Gateway());
     final transport = ApiStreamingSeams(
       headers: (request) async => {...request.headers, 'Authorization': 'Bearer token'},
       auth: auth,
@@ -132,7 +132,7 @@ void main() {
   });
 
   test('live catch-up refuses an authenticated replay after the target changes', () async {
-    final auth = AuthService.forTesting(tokenGateway: _Gateway(), refreshDelay: (_) async {});
+    final auth = AuthService.forTesting(tokenGateway: _Gateway());
     var stillCurrent = true;
     var headersRead = 0;
     var sends = 0;
@@ -162,7 +162,7 @@ void main() {
   });
 
   test('401 then refreshed replay delivers the response frames', () async {
-    final service = AuthService.forTesting(tokenGateway: _Gateway(), refreshDelay: (_) async {});
+    final service = AuthService.forTesting(tokenGateway: _Gateway());
     var sends = 0;
     final chunks = await makeStreamingApiCall(
       url: messagesUrl,
@@ -177,7 +177,7 @@ void main() {
   });
 
   test('a final 401 after refresh is a notSignedIn failure', () async {
-    final service = AuthService.forTesting(tokenGateway: _Gateway(), refreshDelay: (_) async {});
+    final service = AuthService.forTesting(tokenGateway: _Gateway());
     await expectLater(
       makeStreamingApiCall(
         url: messagesUrl,
@@ -195,7 +195,6 @@ void main() {
     fakeAsync((async) {
       final service = AuthService.forTesting(
         tokenGateway: _Gateway(transient: true),
-        refreshDelay: (_) async {},
       );
       final expired = <AuthSessionExpiredEvent>[];
       final sub = service.sessionExpiredEvents.listen(expired.add);

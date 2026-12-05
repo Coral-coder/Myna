@@ -130,7 +130,6 @@ void main() {
     test('snapshot refresh transient failure reuses a still-valid stored token', () async {
       final service = AuthService.forTesting(
         tokenGateway: _SnapshotAuthTokenGateway(onRefresh: () => throw StateError('temporary outage')),
-        refreshDelay: (_) async {},
       );
       final snapshot = service.captureSessionSnapshot()!;
       final storedToken = _tokenWithExpiry(DateTime.now().add(const Duration(hours: 1)));
@@ -155,7 +154,6 @@ void main() {
     test('snapshot refresh transient failure rejects an expired stored token', () async {
       final service = AuthService.forTesting(
         tokenGateway: _SnapshotAuthTokenGateway(onRefresh: () => throw StateError('temporary outage')),
-        refreshDelay: (_) async {},
       );
       final snapshot = service.captureSessionSnapshot()!;
       SharedPreferencesUtil().authToken = _tokenWithExpiry(DateTime.now().subtract(const Duration(minutes: 1)));
@@ -174,7 +172,7 @@ void main() {
 
     test('stale snapshot rejects before using its stored token', () async {
       final gateway = _SnapshotAuthTokenGateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final snapshot = service.captureSessionSnapshot()!;
       final storedToken = _tokenWithExpiry(DateTime.now().add(const Duration(hours: 1)));
       SharedPreferencesUtil().authToken = storedToken;
@@ -189,7 +187,7 @@ void main() {
 
     test('_drainStreamedResponse suppresses exceptions from aborted streams before replaying', () async {
       var replayCount = 0;
-      final service = AuthService.forTesting(tokenGateway: _TestAuthTokenGateway(), refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: _TestAuthTokenGateway());
 
       final response = await refreshAndReplayAfter401(
         firstResponse: http.StreamedResponse(_abortedResponseBody(), HttpStatus.unauthorized),

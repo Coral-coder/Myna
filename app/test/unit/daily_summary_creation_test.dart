@@ -64,7 +64,7 @@ void main() {
 
   test('does not publish a recap after an account A-to-B-to-A change', () async {
     final gateway = _Gateway();
-    final auth = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+    final auth = AuthService.forTesting(tokenGateway: gateway);
     final api = DailySummaryCreationApi(
       auth: auth,
       baseUrl: 'https://recap.test.invalid/',

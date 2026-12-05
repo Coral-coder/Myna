@@ -103,7 +103,7 @@ void main() {
     await SharedPreferencesUtil.init();
     final pendingRefresh = Completer<RefreshedAuthToken?>();
     final gateway = _DeletionGateway(pendingRefresh);
-    final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+    final service = AuthService.forTesting(tokenGateway: gateway);
     final order = <String>[];
 
     final refresh = service.refreshIdToken();
@@ -131,7 +131,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'uid': 'user-1', 'authToken': 'old-token'});
     await SharedPreferencesUtil.init();
     final gateway = _DeletionGateway(Completer<RefreshedAuthToken?>(), failSignOut: true);
-    final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+    final service = AuthService.forTesting(tokenGateway: gateway);
     final order = <String>[];
 
     await clearDeletedAccountSession(
@@ -162,7 +162,7 @@ void main() {
     });
     await SharedPreferencesUtil.init();
     final gateway = _DeletionGateway(Completer<RefreshedAuthToken?>());
-    final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+    final service = AuthService.forTesting(tokenGateway: gateway);
     final order = <String>[];
     final previous = await readDeletedAccountUids();
 
@@ -192,7 +192,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'uid': 'user-1'});
     await SharedPreferencesUtil.init();
     final gateway = _DeletionGateway(Completer<RefreshedAuthToken?>());
-    final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+    final service = AuthService.forTesting(tokenGateway: gateway);
     final order = <String>[];
 
     await clearDeletedAccountSession(

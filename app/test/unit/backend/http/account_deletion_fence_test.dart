@@ -60,7 +60,7 @@ void main() {
   group('sendUncaughtApiCall', () {
     test('403 account_deletion_in_progress expires the session once with reason accountDeleted', () async {
       final gateway = _Gateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final events = <AuthSessionExpiredEvent>[];
       service.sessionExpiredEvents.listen(events.add);
       final seams = _seams(service, statusCode: HttpStatus.forbidden, body: fenceBody);
@@ -82,7 +82,7 @@ void main() {
     for (final statusCode in [HttpStatus.unauthorized, HttpStatus.forbidden]) {
       test('late $statusCode cannot refresh or expire a replacement account', () async {
         final gateway = _Gateway();
-        final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+        final service = AuthService.forTesting(tokenGateway: gateway);
         final owner = service.captureSessionSnapshot()!;
         final events = <AuthSessionExpiredEvent>[];
         service.sessionExpiredEvents.listen(events.add);
@@ -121,7 +121,7 @@ void main() {
           refreshStarted.complete();
           return pendingRefresh.future;
         };
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final owner = service.captureSessionSnapshot()!;
       final events = <AuthSessionExpiredEvent>[];
       service.sessionExpiredEvents.listen(events.add);
@@ -157,7 +157,7 @@ void main() {
 
     test('a replayed 401 after account switch cannot expire the replacement', () async {
       final gateway = _Gateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final owner = service.captureSessionSnapshot()!;
       var sends = 0;
       final response = await sendUncaughtApiCall(
@@ -186,7 +186,7 @@ void main() {
 
     test('a stale replay response cannot expire the replacement account', () async {
       final gateway = _Gateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final owner = service.captureSessionSnapshot()!;
       var sends = 0;
       final seams = ApiExecutionSeams(
@@ -219,7 +219,7 @@ void main() {
     test('a spent send budget still returns a successful receipt to its caller', () async {
       var allowed = true;
       final gateway = _Gateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final seams = ApiExecutionSeams(
           headers: (_) async => {},
           auth: service,
@@ -241,7 +241,7 @@ void main() {
 
     test('a plain 403 leaves the session alone', () async {
       final gateway = _Gateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final events = <AuthSessionExpiredEvent>[];
       service.sessionExpiredEvents.listen(events.add);
       final seams = _seams(service, statusCode: HttpStatus.forbidden, body: '{"detail": "Not your conversation"}');
@@ -258,7 +258,7 @@ void main() {
   group('makeRawApiCall (streamed)', () {
     test('403 account_deletion_in_progress expires the session and hands back the same body', () async {
       final gateway = _Gateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final events = <AuthSessionExpiredEvent>[];
       service.sessionExpiredEvents.listen(events.add);
       final snapshot = service.captureSessionSnapshot()!;
@@ -285,7 +285,7 @@ void main() {
 
     test('a plain streamed 403 is passed through untouched', () async {
       final gateway = _Gateway();
-      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final service = AuthService.forTesting(tokenGateway: gateway);
       final events = <AuthSessionExpiredEvent>[];
       service.sessionExpiredEvents.listen(events.add);
       final snapshot = service.captureSessionSnapshot()!;

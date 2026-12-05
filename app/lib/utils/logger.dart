@@ -15,13 +15,13 @@ class CrashReportTalkerObserver extends TalkerObserver {
   @override
   void onError(err) {
     if (PhysicalQualification.enabled) return;
-    CrashReporter.instance.reportNonFatal(err.error, err.stackTrace ?? StackTrace.current);
+    CrashReporter.instance.reportNonFatal(err.error ?? err.message ?? err, err.stackTrace ?? StackTrace.current);
   }
 
   @override
   void onException(err) {
     if (PhysicalQualification.enabled) return;
-    CrashReporter.instance.reportNonFatal(err.exception, err.stackTrace ?? StackTrace.current);
+    CrashReporter.instance.reportNonFatal(err.exception ?? err.message ?? err, err.stackTrace ?? StackTrace.current);
   }
 }
 
