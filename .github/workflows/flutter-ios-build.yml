@@ -1,0 +1,95 @@
+name: Flutter iOS build
+
+# Compiles the Flutter Myna app (app/, from Omi's open-source app) for iOS on
+# every pull request that touches it. No signing and no upload. No Firebase:
+# Myna signs in by pairing with your Myna Server.
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'Packages/Tailnet/**'
+      - '.github/workflows/flutter-ios-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26 or later
+        run: |
+          xcode=$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$xcode" ]; then
+            echo "::error::No Xcode 26+ on this runner:"; ls -d /Applications/Xcode*.app; exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+
+      # Same Flutter as Omi's own mobile CI (mobile-app-checks.yml, codemagic.yaml).
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.5
+          cache: true
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: ${{ runner.os }}-cocoapods-${{ hashFiles('app/ios/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cocoapods-
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      # Compile-only inputs. API_BASE_URL is empty: Myna signs in by pairing
+      # with your Myna Server and uses the address that pairing gives.
+      - name: Prepare compile inputs
+        run: |
+          printf 'API_BASE_URL=\n' > .dev.env
+          printf 'API_BASE_URL=\n' > .env
+
+      - name: Generate code (build_runner)
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Bee and Myna unit tests
+        run: >-
+          flutter test
+          test/unit/bee_encrypted_audio_test.dart
+          test/unit/bee_cloud_api_test.dart
+          test/unit/myna_bee_keychain_test.dart
+          test/unit/myna_pairing_test.dart
+          test/unit/device_switcher_test.dart
+          test/unit/myna_tailnet_test.dart
+          test/unit/env_test.dart
+
+      # Built for a real iPhone (no signing): the built-in Tailscale library
+      # (Packages/Tailnet) is device-only, as in the Swift Myna.
+      - name: flutter build ios
+        run: flutter build ios --release --flavor prod --no-codesign
+
+      - name: Check the built app is Myna
+        run: |
+          plist=build/ios/iphoneos/Runner.app/Info.plist
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")
+          name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")
+          echo "Built $name ($bundle_id)"
+          test "$bundle_id" = "com.lightwave.myna"
+          test "$name" = "Myna"

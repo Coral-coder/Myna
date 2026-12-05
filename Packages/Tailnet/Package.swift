@@ -7,7 +7,7 @@ import PackageDescription
 // that workflow is run again, update the checksum below from the release.
 let package = Package(
     name: "Tailnet",
-    platforms: [.iOS(.v17)],
+    platforms: [.iOS(.v15)],
     products: [
         .library(name: "Tailnet", targets: ["Tailnet"]),
     ],

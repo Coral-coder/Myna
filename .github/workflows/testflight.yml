@@ -29,9 +29,8 @@ on:
   push:
     branches: [tailscale-ios]
     paths:
-      - 'Myna/**'
-      - 'Config/**'
-      - 'Myna.xcodeproj/**'
+      - 'app/**'
+      - 'Packages/Tailnet/**'
       - '.github/workflows/testflight.yml'
 
 permissions:
@@ -76,8 +75,26 @@ jobs:
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
 
-      - name: Install the Metal toolchain
-        run: xcodebuild -downloadComponent MetalToolchain || echo "::warning::Metal toolchain download failed"
+      # Myna is now the Flutter app in app/ (Omi's open-source app, no Firebase).
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.5
+          cache: true
+
+      - name: Prepare the Flutter app
+        working-directory: app
+        run: |
+          flutter pub get
+          # No baked-in server: Myna uses the address its Myna Server pairing gives.
+          printf 'API_BASE_URL=\n' > .dev.env
+          printf 'API_BASE_URL=\n' > .env
+          dart run build_runner build --delete-conflicting-outputs
+          # Compiles Dart and writes the version into the Xcode project; the
+          # archive below signs it. 1.0 keeps the old Myna's version train.
+          flutter build ios --release --flavor prod --no-codesign \
+            --build-name 1.0 --build-number "$BUILD_NUMBER"
 
       - name: Install the API key
         run: |
@@ -108,7 +125,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild archive \
-            -project Myna.xcodeproj -scheme Myna -configuration Release \
+            -workspace app/ios/Runner.xcworkspace -scheme prod -configuration Release-prod \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Myna.xcarchive" \
             -skipMacroValidation -skipPackagePluginValidation \
@@ -136,7 +153,7 @@ jobs:
         # binary to arm64, then set its declared MinimumOSVersion to the app's
         # own minimum. -exportArchive re-signs afterwards, re-sealing the edits.
         run: |
-          APP="$RUNNER_TEMP/Myna.xcarchive/Products/Applications/Myna.app"
+          APP="$(ls -d "$RUNNER_TEMP/Myna.xcarchive/Products/Applications/"*.app | head -1)"
           FWDIR="$APP/Frameworks"
           if [ ! -d "$FWDIR" ]; then
             echo "No Frameworks directory in the archive — nothing to normalize."
