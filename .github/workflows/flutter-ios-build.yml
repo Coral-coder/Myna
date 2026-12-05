@@ -1,15 +1,14 @@
 name: Flutter iOS build
 
 # Compiles the Flutter Myna app (app/, from Omi's open-source app) for iOS on
-# every pull request that touches it. No signing and no upload. Firebase uses
-# Omi's fake local-emulator config (app/setup/prebuilt/*Local*), which exists
-# only so the project compiles; real builds use your own
-# GoogleService-Info.plist (see app/README.md, "Myna").
+# every pull request that touches it. No signing and no upload. No Firebase:
+# Myna signs in by pairing with your Myna Server.
 
 on:
   pull_request:
     paths:
       - 'app/**'
+      - 'Packages/Tailnet/**'
       - '.github/workflows/flutter-ios-build.yml'
   workflow_dispatch:
 
@@ -78,35 +77,17 @@ jobs:
           test/unit/myna_bee_keychain_test.dart
           test/unit/myna_pairing_test.dart
           test/unit/device_switcher_test.dart
+          test/unit/myna_tailnet_test.dart
           test/unit/env_test.dart
 
-      # The watch companion makes a simulator build need a device id.
-      - name: Pick an iPhone simulator
-        run: |
-          udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          picked = None
-          for runtime, devices in data.get("devices", {}).items():
-              if "iOS" not in runtime:
-                  continue
-              for d in devices:
-                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
-                      picked = d
-          if picked is None:
-              sys.exit("no available iPhone simulator")
-          print(picked["udid"])
-          ')
-          echo "Using simulator $udid"
-          echo "IOS_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
-
-      # The prod flavor is the real Myna (com.lightwave.myna).
+      # Built for a real iPhone (no signing): the built-in Tailscale library
+      # (Packages/Tailnet) is device-only, as in the Swift Myna.
       - name: flutter build ios
-        run: flutter build ios --simulator --debug --flavor prod --no-codesign -d "$IOS_SIMULATOR_UDID"
+        run: flutter build ios --release --flavor prod --no-codesign
 
       - name: Check the built app is Myna
         run: |
-          plist=build/ios/iphonesimulator/Runner.app/Info.plist
+          plist=build/ios/iphoneos/Runner.app/Info.plist
           bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")
           name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")
           echo "Built $name ($bundle_id)"
