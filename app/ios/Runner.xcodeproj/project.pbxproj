@@ -47,7 +47,6 @@
 		B2C3D4E5F60718293940515D /* OmiCapturePresentationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F6071829394A0515E2F3 /* OmiCapturePresentationPolicy.swift */; };
 		4177FE2DA51D5720F8F5D01E /* OmiCaptureAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E21825B797F6BEAD08E6C3 /* OmiCaptureAttributes.swift */; };
 		4255287D2E7C4B8300FD5CFB /* RecorderHostApiImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4255287C2E7C4B8300FD5CFB /* RecorderHostApiImpl.swift */; };
-		426B89AD2C46919D00E24442 /* Config in Resources */ = {isa = PBXBuildFile; fileRef = 426B89AC2C46919D00E24442 /* Config */; };
 		42A7BA3E2E788BD400138969 /* omiWatchApp.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 42A7BA342E788BD300138969 /* omiWatchApp.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); platformFilter = iphoneos; }; };
 		42A7BA4C2E788F0100138969 /* WatchConnectivity.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 42A7BA4B2E788F0100138969 /* WatchConnectivity.framework */; };
 		42B17C622F69B9CF00BFDA9D /* OmiBleManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42B17C612F69B9CF00BFDA9D /* OmiBleManager.swift */; };
@@ -167,7 +166,6 @@
 		DAD10003DAD10003DAD10003 /* OmiBleConnectionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAD10001DAD10001DAD10001 /* OmiBleConnectionPolicy.swift */; };
 		DD6F1E8CA4013B6A267D5DD2 /* prodLaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = ACE7BEFB9654B6DF5B9E1790 /* prodLaunchScreen.storyboard */; };
 		DE48ED224FF11175DA9FFC6A /* OmiHomeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BFFBC8C660B65EEFE79C220 /* OmiHomeWidgets.swift */; };
-		DECE0A4513CE66136ABC42D2 /* Config in Resources */ = {isa = PBXBuildFile; fileRef = 426B89AC2C46919D00E24442 /* Config */; };
 		DF385A18EA9CC7E3C915F581 /* OmiDirectCallCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BABFCC2F2A81B100E78A3C /* OmiDirectCallCoordinator.swift */; };
 		E5ECD5F893BE640A2A446738 /* LivePreviewPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E9FCBF3791B725CA1BEA76C /* LivePreviewPlugin.swift */; };
 		D5DE5A8115434FF2ACF19736 /* LivePreviewSetupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5DE5A8315434FF2ACF19736 /* LivePreviewSetupPlugin.swift */; };
@@ -300,7 +298,6 @@
 		42127DA02C283C4E0005AB40 /* OneSignalOutcomes.xcframework */ = {isa = PBXFileReference; expectedSignature = "AppleDeveloperProgram:J3J28YJX9L:OneSignal, Inc."; lastKnownFileType = wrapper.xcframework; name = OneSignalOutcomes.xcframework; path = Pods/OneSignalXCFramework/iOS_SDK/OneSignalSDK/OneSignal_Outcomes/OneSignalOutcomes.xcframework; sourceTree = "<group>"; };
 		42476A832C5E369200426330 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
 		4255287C2E7C4B8300FD5CFB /* RecorderHostApiImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderHostApiImpl.swift; sourceTree = "<group>"; };
-		426B89AC2C46919D00E24442 /* Config */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Config; sourceTree = "<group>"; };
 		42A7BA342E788BD300138969 /* omiWatchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = omiWatchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		42A7BA4B2E788F0100138969 /* WatchConnectivity.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WatchConnectivity.framework; path = System/Library/Frameworks/WatchConnectivity.framework; sourceTree = SDKROOT; };
 		42B17C612F69B9CF00BFDA9D /* OmiBleManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiBleManager.swift; sourceTree = "<group>"; };
@@ -610,7 +607,6 @@
 		97C146E51CF9000F007C117D = {
 			isa = PBXGroup;
 			children = (
-				426B89AC2C46919D00E24442 /* Config */,
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
 				42A7BA352E788BD300138969 /* omiWatchApp */,
@@ -931,7 +927,6 @@
 				515BEA34860AB5238B369C52 /* Assets.xcassets in Resources */,
 				085D4BEA7A8615DDB4A4E73C /* Custom.xcconfig in Resources */,
 				BEC15258E40BD718849A70C0 /* Main.storyboard in Resources */,
-				DECE0A4513CE66136ABC42D2 /* Config in Resources */,
 				36D27A357376AC5C2E2B2921 /* prodDebug.xcconfig in Resources */,
 				7CB1B7DE57C0BCCDA9AB4B9E /* prodProfile.xcconfig in Resources */,
 				9A519AEFA12F139B0082101F /* Base.xcconfig in Resources */,
@@ -964,7 +959,6 @@
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				CF0FE6152D61FDC10072C10D /* Custom.xcconfig in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
-				426B89AD2C46919D00E24442 /* Config in Resources */,
 				0D1B1F2689256C0895BECAE9 /* prodDebug.xcconfig in Resources */,
 				B017E73914CFF7C22190E0C3 /* prodProfile.xcconfig in Resources */,
 				CF2F518D2EC08EA60025B331 /* Base.xcconfig in Resources */,
