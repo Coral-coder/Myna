@@ -7,7 +7,6 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
-import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -39,7 +38,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'localRecordingJobs',
   'localRecordingJobsCorrupt',
   // Display and phone behaviour
-  fcmRegistrationOrderKey,
+  'fcmRegistrationOrder',
   SharedPreferencesUtil.appearanceDefaultMigrationKey,
   SharedPreferencesUtil.appearanceModeKey,
   'showShortConversations',
