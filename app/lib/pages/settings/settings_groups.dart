@@ -7,6 +7,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/myna/myna_features.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/stt_provider.dart';
@@ -197,14 +198,17 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
               value: _transcriptionValue(),
             ),
             row(SettingsDestination.language, icon: FontAwesomeIcons.globe, title: l10n.language),
-            row(SettingsDestination.customVocabulary, icon: FontAwesomeIcons.book, title: l10n.customVocabulary),
+            if (mynaShowsDestination(SettingsDestination.customVocabulary))
+              row(SettingsDestination.customVocabulary, icon: FontAwesomeIcons.book, title: l10n.customVocabulary),
           ],
         ),
         const SizedBox(height: OmiSpacing.xl),
         OmiSettingsGroup(
           children: [
-            row(SettingsDestination.voiceProfile, icon: FontAwesomeIcons.waveSquare, title: l10n.speechProfile),
-            row(SettingsDestination.people, icon: FontAwesomeIcons.users, title: l10n.identifyingOthers),
+            if (mynaShowsDestination(SettingsDestination.voiceProfile))
+              row(SettingsDestination.voiceProfile, icon: FontAwesomeIcons.waveSquare, title: l10n.speechProfile),
+            if (mynaShowsDestination(SettingsDestination.people))
+              row(SettingsDestination.people, icon: FontAwesomeIcons.users, title: l10n.identifyingOthers),
             OmiSettingsRow(
               key: const ValueKey('settings_row_voiceResponseMode'),
               leading: const FaIcon(FontAwesomeIcons.volumeHigh),
@@ -349,7 +353,8 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
       children: [
         OmiSettingsGroup(
           children: [
-            row(SettingsDestination.dataPrivacy, icon: FontAwesomeIcons.shield, title: l10n.dataProtection),
+            if (mynaShowsDestination(SettingsDestination.dataPrivacy))
+              row(SettingsDestination.dataPrivacy, icon: FontAwesomeIcons.shield, title: l10n.dataProtection),
             if (uid != null && [TargetPlatform.iOS, TargetPlatform.android].contains(Theme.of(context).platform))
               ValueListenableBuilder<bool>(
                 valueListenable: AnalyticsManager.trackingConsent,
@@ -362,6 +367,7 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
                   onChanged: analyticsEnabled ? (enabled) => _setRecordingReportsEnabled(uid, enabled) : null,
                 ),
               ),
+            if (mynaShowsDestination(SettingsDestination.exportData))
             ValueListenableBuilder<bool>(
               valueListenable: DataExport.exportInProgress,
               builder: (context, exporting, _) => OmiSettingsRow(
@@ -374,6 +380,7 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
                 onTap: exporting ? null : () => open(SettingsDestination.exportData),
               ),
             ),
+            if (mynaShowsDestination(SettingsDestination.importData))
             row(
               SettingsDestination.importData,
               icon: FontAwesomeIcons.fileImport,
@@ -470,12 +477,13 @@ class _HelpAboutGroupPageState extends State<HelpAboutGroupPage> with _GroupRows
       children: [
         OmiSettingsGroup(
           children: [
-            if (PlatformService.isIntercomSupported)
+            if (PlatformService.isIntercomSupported && mynaShowsDestination(SettingsDestination.helpCenter))
               row(SettingsDestination.helpCenter, icon: FontAwesomeIcons.book, title: l10n.helpCenter),
-            row(SettingsDestination.whatsNew, icon: FontAwesomeIcons.solidStar, title: l10n.whatsNew),
+            if (mynaShowsDestination(SettingsDestination.whatsNew))
+              row(SettingsDestination.whatsNew, icon: FontAwesomeIcons.solidStar, title: l10n.whatsNew),
           ],
         ),
-        const SizedBox(height: OmiSpacing.xl),
+        if (MynaFeatures.omiSupport) const SizedBox(height: OmiSpacing.xl),
         _buildVersionInfo(),
       ],
     );

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/myna/myna_features.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
@@ -144,8 +145,10 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
             ),
           ],
         ),
-        const SizedBox(height: OmiSpacing.xl),
         // Plan, referrals and feedback stay one tap from the sheet (David, 2026-09-24).
+        // The Myna Server has one account and no plans: hidden there.
+        if (MynaFeatures.billing) ...[
+        const SizedBox(height: OmiSpacing.xl),
         OmiSettingsGroup(
           children: [
             if (showUpgrade)
@@ -172,6 +175,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
             ),
           ],
         ),
+        ],
         const SizedBox(height: OmiSpacing.xl),
         OmiSettingsGroup(
           children: [
@@ -199,6 +203,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.solidBell,
               title: l10n.notificationsAndDisplay,
             ),
+            if (MynaFeatures.apps)
             _row(
               SettingsDestination.integrations,
               key: 'settings_group_integrations',
@@ -206,6 +211,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.integrations,
               tag: SettingsTag(l10n.beta, OmiColors.warning),
             ),
+            if (MynaFeatures.developerApi)
             _row(
               SettingsDestination.connectAgent,
               key: 'settings_row_connect_agent',
@@ -230,6 +236,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.brain,
               title: l10n.memories,
             ),
+            if (MynaFeatures.goals)
             _row(
               SettingsDestination.goals,
               key: 'settings_row_goals',
@@ -237,6 +244,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.goals,
             ),
             // Identifying people is a first-class job (David, 2026-12-01): one tap, not two groups deep.
+            if (MynaFeatures.people)
             _row(
               SettingsDestination.people,
               key: 'settings_row_people',
@@ -254,7 +262,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.circleQuestion,
               title: l10n.helpAndAbout,
             ),
-            if (PlatformService.isIntercomSupported)
+            if (MynaFeatures.omiSupport && PlatformService.isIntercomSupported)
               _row(
                 SettingsDestination.feedback,
                 key: 'settings_row_feedback',

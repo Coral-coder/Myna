@@ -30,4 +30,11 @@ abstract final class MynaFeatures {
 
   /// Omi's own help center, feedback and what's new pages.
   static const bool omiSupport = false;
+
+  /// Speech profile (teaching Myna your voice).
+  static const bool speechProfile = false;
+
+  /// Settings Omi keeps on its server: custom vocabulary and the data
+  /// protection level.
+  static const bool serverSettings = false;
 }

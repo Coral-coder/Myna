@@ -1,3 +1,4 @@
+import 'package:omi/myna/myna_features.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/l10n/app_localizations.dart';
 
@@ -319,6 +320,27 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
 
 /// The entries whose rows are on screen for [scope] and whose title contains [query]
 /// (case-insensitive). An empty query matches nothing.
+/// Destinations whose screens need routes the Myna Server doesn't have. Their
+/// rows are hidden, so search leaves them out too.
+bool mynaShowsDestination(SettingsDestination destination) => switch (destination) {
+      SettingsDestination.planAndUsage ||
+      SettingsDestination.upgrade ||
+      SettingsDestination.referral =>
+        MynaFeatures.billing,
+      SettingsDestination.integrations || SettingsDestination.taskIntegrations || SettingsDestination.creatorPayouts =>
+        MynaFeatures.apps,
+      SettingsDestination.connectAgent => MynaFeatures.developerApi,
+      SettingsDestination.goals => MynaFeatures.goals,
+      SettingsDestination.people => MynaFeatures.people,
+      SettingsDestination.voiceProfile => MynaFeatures.speechProfile,
+      SettingsDestination.customVocabulary || SettingsDestination.dataPrivacy => MynaFeatures.serverSettings,
+      SettingsDestination.deleteAccount || SettingsDestination.exportData || SettingsDestination.importData =>
+        MynaFeatures.accountData,
+      SettingsDestination.feedback || SettingsDestination.helpCenter || SettingsDestination.whatsNew =>
+        MynaFeatures.omiSupport,
+      _ => true,
+    };
+
 List<SettingsSearchEntry> searchSettings(AppLocalizations l10n, String query, SettingsSearchScope scope) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return const [];
@@ -326,6 +348,7 @@ List<SettingsSearchEntry> searchSettings(AppLocalizations l10n, String query, Se
   final results = <SettingsSearchEntry>[];
   for (final entry in settingsSearchEntries) {
     if (entry.visible != null && !entry.visible!(scope)) continue;
+    if (!mynaShowsDestination(entry.destination)) continue;
     final title = entry.title(l10n);
     final aliases = entry.aliases?.call(l10n) ?? const <String>[];
     if (!title.toLowerCase().contains(q) && !aliases.any((a) => a.toLowerCase().contains(q))) continue;
