@@ -1,195 +1,377 @@
 import SwiftUI
 
-/// The three selectable looks. They share one palette and layout; what changes
-/// is the *chrome* — background, card edges, and heading treatment — from the
-/// full neon Grid down to a flat, quiet minimal.
-enum MynaThemeStyle: String, CaseIterable, Identifiable {
-    case grid       // the original Tron Grid: animated grid, glowing cards
-    case calm       // same identity, glows and uppercase stripped, flat cards
-    case minimal    // near-flat, quiet, almost no chrome
+/// Myna's visual language, modelled on the Omi app's design tokens
+/// (BasedHardware/omi, `app/lib/ui/omi_tokens.dart`, MIT): a pure black page,
+/// iOS dark greys stepping up for cards and controls, a neutral white accent,
+/// iOS status colours, and an iOS-style type ramp. Dark appearance only.
+enum Omi {
+    // MARK: Surfaces (page -> card -> control -> pressed)
 
-    var id: String { rawValue }
+    /// The page.
+    static let surface0 = Color(hex: 0x000000)
+    /// Cards and sheets.
+    static let surface1 = Color(hex: 0x1C1C1E)
+    /// Controls on cards, row tiles.
+    static let surface2 = Color(hex: 0x2C2C2E)
+    /// Selected or pressed fill.
+    static let surface3 = Color(hex: 0x3A3A3C)
+    static let messageSurface = Color(hex: 0x1C1C1E)
+    static let conversationCard = Color(hex: 0x1F1F25)
+    static let border = Color(hex: 0x3C3C43)
 
-    var label: String {
-        switch self {
-        case .grid: return "Grid"
-        case .calm: return "Calm"
-        case .minimal: return "Minimal"
-        }
+    // MARK: Ink
+
+    static let textPrimary = Color.white
+    static let textSecondary = Color(hex: 0xAEAEB2)
+    static let textTertiary = Color(hex: 0x8E8E93)
+    static let textDisabled = Color(hex: 0x636366)
+    /// Words on the conversation page: primary ink at 80 %.
+    static let words = Color.white.opacity(0.8)
+    /// Hairlines on the conversation page: primary ink at 14 %.
+    static let hairline = Color.white.opacity(0.14)
+
+    // MARK: Accent and status
+
+    /// Primary actions are neutral: white on black.
+    static let accent = Color.white
+    static let onAccent = Color.black
+    static let success = Color(hex: 0x30D158)
+    static let warning = Color(hex: 0xFF9F0A)
+    static let danger = Color(hex: 0xFF453A)
+    /// Omi's legacy secondary accent (`AppStyles.accent`, Material blue).
+    static let link = Color(hex: 0x2196F3)
+
+    // MARK: Radii
+
+    enum Radius {
+        /// Chips, tags, small inline fills.
+        static let sm: CGFloat = 8
+        /// Buttons, text fields, list cards, row tiles.
+        static let md: CGFloat = 12
+        /// Grouped settings cards, dialogs, large cards.
+        static let lg: CGFloat = 16
+        /// Home rows, sheet tops, search fields.
+        static let xl: CGFloat = 24
     }
 
-    var blurb: String {
-        switch self {
-        case .grid: return "The original — animated grid, glowing panels, wide uppercase labels."
-        case .calm: return "Same look, dialled down: no glow, flat panels, normal headings."
-        case .minimal: return "Quiet and flat. Almost no chrome — just your content."
-        }
+    // MARK: Spacing
+
+    enum Space {
+        static let xxs: CGFloat = 4
+        static let xs: CGFloat = 8
+        static let sm: CGFloat = 12
+        static let md: CGFloat = 16
+        static let lg: CGFloat = 20
+        static let xl: CGFloat = 24
+        static let xxl: CGFloat = 32
+    }
+
+    // MARK: Type ramp (iOS text styles)
+
+    enum Font {
+        /// 11: badges, dense timestamps.
+        static let caption = SwiftUI.Font.system(size: 11)
+        /// 13: secondary lines, footers, hints.
+        static let footnote = SwiftUI.Font.system(size: 13)
+        /// 15: descriptions, row subtitles, compact labels.
+        static let subhead = SwiftUI.Font.system(size: 15)
+        /// 16: button labels, row titles on Home.
+        static let callout = SwiftUI.Font.system(size: 16)
+        /// 17: reading text.
+        static let body = SwiftUI.Font.system(size: 17)
+        /// 17 semibold: bar titles, emphasised row titles, section headings in prose.
+        static let headline = SwiftUI.Font.system(size: 17, weight: .semibold)
+        /// 20 semibold: section headers.
+        static let title3 = SwiftUI.Font.system(size: 20, weight: .semibold)
+        /// 24 bold: tab-root page headings (Omi's Home / Tasks switcher words).
+        static let title2 = SwiftUI.Font.system(size: 24, weight: .bold)
+        /// 28 bold: hero headings and the conversation title.
+        static let title1 = SwiftUI.Font.system(size: 28, weight: .bold)
+    }
+
+    /// Smallest comfortable touch target.
+    static let minTapTarget: CGFloat = 44
+    /// The painted circle of a header button.
+    static let iconCircle: CGFloat = 36
+    /// Height of the floating footer bar and capture button.
+    static let footerHeight: CGFloat = 56
+}
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255,
+            opacity: opacity
+        )
     }
 }
 
-/// Holds the chosen look and republishes it so the UI re-renders on change.
-/// `MynaTheme` reads `ThemeStore.currentStyle` (a plain static) from inside its
-/// chrome, so a top-level `.id(style)` rebuild picks up the new look everywhere.
-final class ThemeStore: ObservableObject {
-    static let key = "myna.theme"
-    static private(set) var currentStyle: MynaThemeStyle =
-        MynaThemeStyle(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .grid
-
-    @Published var style: MynaThemeStyle {
-        didSet {
-            ThemeStore.currentStyle = style
-            UserDefaults.standard.set(style.rawValue, forKey: Self.key)
-        }
-    }
-
-    init() { style = ThemeStore.currentStyle }
-}
-
-/// Myna's visual language — "Tron Legacy meets future tech": a near-black grid,
-/// electric-cyan light, a single amber accent, sharp panels edged in glowing
-/// hairlines, and wide, high-contrast type. Restrained and businesslike.
-///
-/// The token names are kept from the old aurora theme so every screen reskins
-/// at once; their values are remapped to the Tron palette (e.g. `magenta` is now
-/// the secondary electric blue, `gold` the amber accent).
+/// The older token names, kept so every screen that still uses them picks up
+/// the Omi look without its own rewrite. Each now resolves to an Omi role.
 enum MynaTheme {
-    /// The canvas: black with a faint blue cast.
-    static let void = Color(red: 0.016, green: 0.027, blue: 0.043)
-    /// Panel and grid blues.
-    static let nebula = Color(red: 0.04, green: 0.07, blue: 0.11)
-    static let indigo = Color(red: 0.10, green: 0.18, blue: 0.30)
-    /// Primary light — electric cyan.
-    static let cyan = Color(red: 0.33, green: 0.82, blue: 0.98)
-    /// Secondary — electric blue (was magenta).
-    static let magenta = Color(red: 0.30, green: 0.56, blue: 1.0)
-    /// The one warm accent — amber (the Grid's adversary colour).
-    static let gold = Color(red: 1.0, green: 0.68, blue: 0.24)
-    /// Positive / live — cyan-teal.
-    static let mint = Color(red: 0.36, green: 0.96, blue: 0.82)
+    /// The page.
+    static let void = Omi.surface0
+    static let nebula = Omi.surface1
+    static let indigo = Omi.surface2
+    static let panelFill = Omi.surface1
+    /// Primary interactive ink: Omi's neutral accent.
+    static let cyan = Omi.accent
+    /// Secondary interactive ink.
+    static let magenta = Omi.link
+    /// Attention.
+    static let gold = Omi.warning
+    /// Positive / live.
+    static let mint = Omi.success
 
-    /// Dark glassy fill for panels.
-    static let panelFill = Color(red: 0.03, green: 0.05, blue: 0.08)
-
-    /// Two-tone cyan→blue — deliberately not a rainbow, to read professional.
+    /// A flat fill in the accent. Kept as a gradient so existing
+    /// `foregroundStyle` and `fill` call sites still type-check.
     static let auroraGradient = LinearGradient(
-        colors: [cyan, magenta],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
+        colors: [Omi.accent, Omi.accent],
+        startPoint: .top,
+        endPoint: .bottom
     )
 
-    static let orbGradient = AngularGradient(
-        colors: [cyan, magenta, cyan, gold, cyan],
-        center: .center
-    )
-
-    /// Wide, expanded type — the Tron "Eurostile" feel, clean enough for business.
+    /// Omi uses the system face throughout; size and weight carry hierarchy.
     static func display(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
-        .system(size: size, weight: weight, design: .default).width(.expanded)
+        .system(size: size, weight: weight)
     }
 
     /// Monospaced, for data and readouts.
     static func mono(_ size: CGFloat, weight: Font.Weight = .medium) -> Font {
         .system(size: size, weight: weight, design: .monospaced)
     }
-
-    /// The currently selected look. Chrome (cards, headings, background) reads
-    /// this to decide how loud to be.
-    static var style: MynaThemeStyle { ThemeStore.currentStyle }
 }
 
-/// A sharp "circuit panel": dark glass, a glowing hairline edge, a faint outer
-/// bloom. Replaces the old frosted card.
+/// An Omi card: a flat `surface1` fill with continuous corners. No border,
+/// no glow. `glow` is accepted for older call sites and ignored.
 struct GlassCard: ViewModifier {
-    var cornerRadius: CGFloat = 12
-    var glow: Color = MynaTheme.cyan
+    var cornerRadius: CGFloat = Omi.Radius.lg
+    var glow: Color = Omi.accent
 
     func body(content: Content) -> some View {
-        content.background { cardBackground }
-    }
-
-    @ViewBuilder private var cardBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        switch MynaTheme.style {
-        case .grid:
-            shape
-                .fill(.ultraThinMaterial)
-                .overlay { shape.fill(MynaTheme.panelFill.opacity(0.55)) }
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [glow.opacity(0.7), glow.opacity(0.18)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-                }
-                .shadow(color: glow.opacity(0.22), radius: 12, y: 0)
-        case .calm:
-            shape
-                .fill(MynaTheme.panelFill.opacity(0.72))
-                .overlay { shape.strokeBorder(glow.opacity(0.22), lineWidth: 1) }
-        case .minimal:
-            shape
-                .fill(.white.opacity(0.05))
-                .overlay { shape.strokeBorder(.white.opacity(0.09), lineWidth: 1) }
-        }
+        content.background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(Omi.surface1)
+        )
     }
 }
 
 extension View {
-    func glassCard(cornerRadius: CGFloat = 12, glow: Color = MynaTheme.cyan) -> some View {
+    func glassCard(cornerRadius: CGFloat = Omi.Radius.lg, glow: Color = Omi.accent) -> some View {
         modifier(GlassCard(cornerRadius: cornerRadius, glow: glow))
     }
 
-    /// Gradient-tinted text used for headings and the wordmark.
+    /// Headings in primary ink (was a gradient).
     func auroraText() -> some View {
-        foregroundStyle(MynaTheme.auroraGradient)
+        foregroundStyle(Omi.textPrimary)
+    }
+
+    /// An Omi card with the given radius: `surface1`, continuous corners.
+    func omiCard(radius: CGFloat = Omi.Radius.lg) -> some View {
+        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Omi.surface1))
     }
 }
 
-/// Section heading — an SF Symbol node plus a wide, tracked, uppercase label.
+/// A card's heading: a quiet glyph and a 17 pt semibold title in primary ink,
+/// like the headings in Omi's settings groups and summaries. `tint` is kept
+/// for older call sites.
 struct SectionHeading: View {
     let icon: String
     let title: String
-    var tint: Color = MynaTheme.cyan
+    var tint: Color = Omi.accent
 
     var body: some View {
-        let style = MynaTheme.style
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(style == .minimal ? .white.opacity(0.6) : tint)
-                .shadow(color: style == .grid ? tint.opacity(0.8) : .clear, radius: style == .grid ? 6 : 0)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Omi.textSecondary)
+                .frame(width: 20)
             Text(title)
-                .font(style == .grid ? MynaTheme.display(14, weight: .semibold)
-                                     : .system(size: 15, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(style == .minimal ? 0.8 : 0.92))
-                .tracking(style == .grid ? 3 : 0)
-                .textCase(style == .grid ? .uppercase : nil)
-            Spacer()
+                .font(Omi.Font.headline)
+                .foregroundStyle(Omi.textPrimary)
+            Spacer(minLength: 0)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// Small glowing readout chip — a sharp rectangle edged in light.
+/// One fact on a card or the conversation page (Omi `ConversationDetailChip`):
+/// a capsule with a hairline edge, a glyph and one line of text. A status
+/// tint colours the glyph only.
 struct GlowChip: View {
     let text: String
     var icon: String?
-    var tint: Color = MynaTheme.cyan
+    var tint: Color = Omi.accent
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             if let icon {
-                Image(systemName: icon).font(.system(size: 10, weight: .bold))
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(tint == Omi.accent ? Omi.words : tint)
             }
             Text(text)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .tracking(0.5)
+                .font(.system(size: 13))
+                .foregroundStyle(Omi.words)
+                .lineLimit(1)
         }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.1)))
-        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(tint.opacity(0.5), lineWidth: 1))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .overlay(Capsule().strokeBorder(Omi.hairline, lineWidth: 1))
+    }
+}
+
+/// Omi's switch: the thumb in the accent and the track at half of it when on;
+/// a grey thumb on `surface3` when off. Applied app-wide so every toggle
+/// matches, whatever tint its call site sets.
+struct OmiSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            configuration.label
+            Spacer(minLength: 0)
+            OmiSwitch(isOn: configuration.isOn)
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.15)) { configuration.isOn.toggle() }
+                }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+        .accessibilityAction { configuration.isOn.toggle() }
+    }
+}
+
+private struct OmiSwitch: View {
+    let isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isEnabled ? (isOn ? Omi.accent.opacity(0.5) : Omi.surface3) : Omi.surface2)
+                .frame(width: 51, height: 31)
+            Circle()
+                .fill(isEnabled ? (isOn ? Omi.accent : Omi.textSecondary) : Omi.textDisabled)
+                .frame(width: 27, height: 27)
+                .padding(2)
+        }
+        .frame(width: 51, height: 31)
+        .frame(minHeight: Omi.minTapTarget)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A 36 pt filled circle inside a 44 pt touch target (Omi `HeaderCircleButton`),
+/// with an optional count badge.
+struct OmiCircleButton: View {
+    let systemImage: String
+    let label: String
+    var badge: Int = 0
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Omi.textSecondary)
+                    .frame(width: Omi.iconCircle, height: Omi.iconCircle)
+                    .background(Circle().fill(Omi.surface1))
+                    .frame(width: Omi.minTapTarget, height: Omi.minTapTarget)
+                if badge > 0 {
+                    Text(badge > 9 ? "9+" : "\(badge)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Omi.onAccent)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 20, minHeight: 20)
+                        .background(Capsule().fill(Omi.accent))
+                        .overlay(Capsule().strokeBorder(Omi.surface0, lineWidth: 2))
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(badge > 0 ? "\(label), \(badge)" : label)
+    }
+}
+
+/// Omi's primary and secondary buttons: 48 pt (36 pt compact), 12 pt corners
+/// or a pill. Primary is white with black text; secondary is `surface2`.
+struct OmiButtonStyle: ButtonStyle {
+    enum Variant { case primary, secondary }
+    var variant: Variant = .primary
+    var compact = false
+    var pill = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill: Color = variant == .primary ? Omi.accent : Omi.surface2
+        let ink: Color = variant == .primary ? Omi.onAccent : Omi.textPrimary
+        return configuration.label
+            .font(compact ? Omi.Font.subhead.weight(.semibold) : Omi.Font.callout.weight(.semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, compact ? 14 : 20)
+            .frame(minHeight: compact ? 36 : 48)
+            .background(
+                RoundedRectangle(cornerRadius: pill ? 999 : Omi.Radius.md, style: .continuous)
+                    .fill(fill)
+            )
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .frame(minHeight: Omi.minTapTarget)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A tab root's heading: one large word in primary ink, like Omi's
+/// Home / Tasks switcher, with the page's own actions at the trailing end.
+struct OmiPageTitle<Trailing: View>: View {
+    let title: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .center) {
+            Text(title)
+                .font(Omi.Font.title2)
+                .foregroundStyle(Omi.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .frame(minHeight: Omi.minTapTarget)
+    }
+}
+
+extension OmiPageTitle where Trailing == EmptyView {
+    init(title: String) {
+        self.init(title: title, trailing: { EmptyView() })
+    }
+}
+
+/// The breathing live dot Omi shows beside a conversation in progress.
+struct OmiLiveDot: View {
+    var live = true
+    var size: CGFloat = 8
+    var color: Color = Omi.success
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !live)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let phase = live ? t.truncatingRemainder(dividingBy: 1.6) / 1.6 : 0
+            ZStack {
+                if live {
+                    Circle()
+                        .stroke(color.opacity((1 - phase) * 0.6), lineWidth: 1.5)
+                        .frame(width: size * (1 + 1.5 * phase), height: size * (1 + 1.5 * phase))
+                }
+                Circle()
+                    .fill(live ? color : Omi.textTertiary)
+                    .frame(width: size, height: size)
+            }
+            .frame(width: size * 3, height: size * 3)
+        }
+        .accessibilityHidden(true)
     }
 }

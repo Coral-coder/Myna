@@ -1,8 +1,9 @@
 import SwiftData
 import SwiftUI
 
-/// To-dos, shopping, reminders and memos — everything Myna is keeping track
+/// To-dos, shopping, reminders and memos: everything Myna is keeping track
 /// of for you, whether you said it, typed it, or it came up in conversation.
+/// Laid out like Omi's Tasks page, with filter chips for each list.
 struct ListsView: View {
     @EnvironmentObject private var brain: MynaBrain
     @Query(sort: \MynaItem.createdAt) private var items: [MynaItem]
@@ -27,87 +28,101 @@ struct ListsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                SectionHeading(icon: "checklist", title: "Lists", tint: MynaTheme.gold)
-                    .padding(.top, 12)
+        VStack(spacing: 0) {
+            OmiPageTitle(title: "Lists")
+                .padding(.horizontal, Omi.Space.md)
+            kindPicker
+            ScrollView {
+                VStack(spacing: Omi.Space.xs) {
+                    composer
+                        .padding(.bottom, Omi.Space.xs)
 
-                kindPicker
-                composer
-
-                if open.isEmpty {
-                    emptyState
-                } else {
-                    VStack(spacing: 10) {
-                        ForEach(open) { item in
-                            ItemRow(item: item)
+                    if open.isEmpty {
+                        emptyState
+                    } else {
+                        VStack(spacing: Omi.Space.xs) {
+                            ForEach(open) { item in
+                                ItemRow(item: item)
+                            }
                         }
                     }
-                }
 
-                if !done.isEmpty {
-                    doneSection
+                    if !done.isEmpty {
+                        doneSection
+                    }
                 }
+                .padding(.horizontal, Omi.Space.md)
+                .padding(.top, Omi.Space.xs)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.interactively)
     }
 
     // MARK: - Pieces
 
+    /// Omi's filter chips: a pill per list, the selected one filled with the
+    /// accent, with the open count after the label at 60 %.
     private var kindPicker: some View {
-        HStack(spacing: 8) {
-            ForEach(ItemKind.allCases) { option in
-                let count = items.filter { $0.kind == option && !$0.isDone }.count
-                Button {
-                    withAnimation(.bouncy(duration: 0.3)) { kindRaw = option.rawValue }
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: option.icon)
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(count > 0 ? "\(option.title) \(count)" : option.title)
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+        ScrollView(.horizontal) {
+            HStack(spacing: Omi.Space.xs) {
+                ForEach(ItemKind.allCases) { option in
+                    let count = items.filter { $0.kind == option && !$0.isDone }.count
+                    let selected = option == kind
+                    Button {
+                        guard !selected else { return }
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(.easeInOut(duration: 0.15)) { kindRaw = option.rawValue }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: option.icon)
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(option.title)
+                            if count > 0 {
+                                Text("\(count)").opacity(0.6)
+                            }
+                        }
+                        .font(Omi.Font.subhead.weight(.medium))
+                        .foregroundStyle(selected ? Omi.onAccent : Omi.textPrimary)
+                        .padding(.horizontal, Omi.Space.sm)
+                        .frame(minHeight: 32)
+                        .background(Capsule().fill(selected ? Omi.accent : Omi.surface2))
+                        .frame(minHeight: Omi.minTapTarget)
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(option == kind ? AnyShapeStyle(MynaTheme.auroraGradient) : AnyShapeStyle(.white.opacity(0.5)))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(.white.opacity(option == kind ? 0.09 : 0.03))
-                    )
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
             }
+            .padding(.horizontal, Omi.Space.md)
         }
+        .scrollIndicators(.hidden)
     }
 
     private var composer: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "plus.circle.fill")
-                .font(.system(size: 20))
-                .foregroundStyle(MynaTheme.auroraGradient)
+        HStack(spacing: 8) {
             TextField(placeholder, text: $draft)
-                .font(.system(size: 15, design: .rounded))
-                .foregroundStyle(.white)
+                .font(Omi.Font.subhead)
+                .foregroundStyle(Omi.textPrimary)
                 .focused($draftFocused)
                 .submitLabel(.done)
                 .onSubmit(addDraft)
-            if !draft.isEmpty {
-                Button(action: addDraft) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 24))
-                        .foregroundStyle(MynaTheme.cyan)
-                }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: Omi.Radius.xl, style: .continuous).fill(Omi.surface1))
+            Button(action: addDraft) {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(draft.isEmpty ? Omi.textDisabled : Omi.onAccent)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(draft.isEmpty ? Omi.surface3 : Omi.accent))
+                    .frame(width: 44, height: 44)
             }
+            .buttonStyle(.plain)
+            .disabled(draft.isEmpty)
+            .accessibilityLabel("Add")
         }
-        .padding(14)
-        .glassCard(cornerRadius: 18, glow: MynaTheme.gold)
     }
 
     private var placeholder: String {
@@ -120,19 +135,17 @@ struct ListsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: kind.icon)
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(MynaTheme.auroraGradient)
+        VStack(alignment: .leading, spacing: 8) {
             Text(emptyTitle)
-                .font(MynaTheme.display(16, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(Omi.Font.title3)
+                .foregroundStyle(Omi.textPrimary)
             Text(emptyHint)
-                .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(.white.opacity(0.55))
-                .multilineTextAlignment(.center)
+                .font(Omi.Font.subhead)
+                .foregroundStyle(Omi.textSecondary)
         }
-        .padding(.vertical, 40)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Omi.Space.xxs)
+        .padding(.vertical, 28)
     }
 
     private var emptyTitle: String {
@@ -161,11 +174,11 @@ struct ListsView: View {
                 } label: {
                     HStack {
                         Text("Completed · \(done.count)")
-                            .font(MynaTheme.display(13, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .font(Omi.Font.subhead.weight(.semibold))
+                            .foregroundStyle(Omi.textSecondary)
                         Image(systemName: showDone ? "chevron.up" : "chevron.down")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Omi.textTertiary)
                     }
                 }
                 .buttonStyle(.plain)
@@ -175,8 +188,8 @@ struct ListsView: View {
                         for item in done { brain.delete(item) }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(MynaTheme.magenta)
+                    .font(Omi.Font.subhead.weight(.semibold))
+                    .foregroundStyle(Omi.textPrimary)
                 }
             }
 
@@ -186,7 +199,7 @@ struct ListsView: View {
                 }
             }
         }
-        .padding(.top, 6)
+        .padding(.top, Omi.Space.sm)
     }
 
     // MARK: - Actions
@@ -223,7 +236,7 @@ private struct ItemRow: View {
                 } label: {
                     Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 20))
-                        .foregroundStyle(item.isDone ? MynaTheme.mint : .white.opacity(0.45))
+                        .foregroundStyle(item.isDone ? Omi.success : Omi.textTertiary)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain)
@@ -231,31 +244,32 @@ private struct ItemRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.text)
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                    .foregroundStyle(item.isDone ? .white.opacity(0.4) : .white)
-                    .strikethrough(item.isDone, color: .white.opacity(0.4))
+                    .font(Omi.Font.callout)
+                    .foregroundStyle(item.isDone ? Omi.textSecondary : Omi.textPrimary)
+                    .strikethrough(item.isDone, color: Omi.textSecondary)
                 HStack(spacing: 8) {
                     if let due = item.dueDate {
                         Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "bell.fill")
-                            .foregroundStyle(due < .now && !item.isDone ? MynaTheme.magenta : MynaTheme.gold)
+                            .foregroundStyle(due < .now && !item.isDone ? Omi.danger : Omi.textSecondary)
                     }
                     Label(sourceLabel, systemImage: item.source.icon)
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Omi.textTertiary)
                 }
-                .font(.system(size: 11, design: .rounded))
+                .font(Omi.Font.footnote)
                 .labelStyle(.titleAndIcon)
                 if !item.detail.isEmpty {
                     Text(item.detail)
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .font(Omi.Font.footnote)
+                        .foregroundStyle(Omi.textTertiary)
                         .lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(.horizontal, Omi.Space.md)
+        .padding(.vertical, Omi.Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 18, glow: item.kind == .shopping ? MynaTheme.mint : MynaTheme.cyan)
+        .omiCard(radius: Omi.Radius.md)
         .contextMenu {
             Button(role: .destructive) {
                 brain.delete(item)

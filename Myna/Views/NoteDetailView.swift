@@ -2,86 +2,44 @@ import EventKit
 import SwiftData
 import SwiftUI
 
-/// A single note, fully unfurled — with one-tap export to Apple Notes and
-/// calendar scheduling for any meetings Myna overheard being planned.
+/// A single note, laid out like Omi's conversation page: a large title, fact
+/// chips under it, then Summary and Transcript tabs. One-tap export to Apple
+/// Notes and calendar scheduling for any meetings Myna overheard being planned.
 struct NoteDetailView: View {
     @Bindable var note: ConversationNote
     @EnvironmentObject private var pilot: ConversationPilot
     @Environment(\.modelContext) private var modelContext
     @State private var scheduleError: String?
+    @State private var tab: DetailTab = .summary
+
+    enum DetailTab: String, CaseIterable {
+        case summary = "Summary"
+        case transcript = "Transcript"
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                hero
-
-                if !note.people.isEmpty {
-                    section(icon: "person.2.fill", title: "People", tint: MynaTheme.gold) {
-                        bulletList(note.people, bullet: "•", tint: MynaTheme.gold)
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                tabs
+                    .padding(.top, Omi.Space.sm)
+                switch tab {
+                case .summary: summary
+                case .transcript: transcriptTab
                 }
-
-                if !note.photoIdentifiers.isEmpty {
-                    section(icon: "photo.on.rectangle", title: "Photos", tint: MynaTheme.gold) {
-                        NotePhotoStrip(identifiers: note.photoIdentifiers)
-                    }
-                }
-
-                if !note.overview.isEmpty {
-                    section(icon: "scope", title: "Overview", tint: MynaTheme.cyan) {
-                        Text(note.overview).noteBody()
-                    }
-                }
-
-                if !note.detailedNotes.isEmpty {
-                    section(icon: "text.alignleft", title: "Detailed Notes", tint: MynaTheme.cyan) {
-                        Text(note.detailedNotes).noteBody()
-                    }
-                }
-
-                if !note.keyPoints.isEmpty {
-                    section(icon: "star.fill", title: "Key Points", tint: MynaTheme.gold) {
-                        bulletList(note.keyPoints, bullet: "✦", tint: MynaTheme.gold)
-                    }
-                }
-
-                if !note.decisions.isEmpty {
-                    section(icon: "checkmark.seal.fill", title: "Decisions", tint: MynaTheme.mint) {
-                        bulletList(note.decisions, bullet: "✔", tint: MynaTheme.mint)
-                    }
-                }
-
-                if !note.actionItems.isEmpty {
-                    section(icon: "checklist", title: "Action Items", tint: MynaTheme.cyan) {
-                        actionItemsList
-                    }
-                }
-
-                if !note.detectedEvents.isEmpty {
-                    section(icon: "calendar.badge.plus", title: "Events Detected", tint: MynaTheme.magenta) {
-                        eventsList
-                    }
-                }
-
-                if !note.followUps.isEmpty {
-                    section(icon: "arrow.uturn.forward", title: "Follow-ups", tint: MynaTheme.magenta) {
-                        bulletList(note.followUps, bullet: "→", tint: MynaTheme.magenta)
-                    }
-                }
-
-                transcriptSection
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 24)
+            .padding(.horizontal, Omi.Space.md)
+            .padding(.bottom, Omi.Space.xxl)
         }
         .scrollIndicators(.hidden)
-        .background(Color.clear)
+        .background(Omi.surface0.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // "Save to Notes" lives in the share sheet — choose Notes there.
+                // "Save to Notes" lives in the share sheet: choose Notes there.
                 ShareLink(item: note.exportText, subject: Text(note.title)) {
                     Label("Send to Apple Notes", systemImage: "square.and.arrow.up")
-                        .foregroundStyle(MynaTheme.cyan)
+                        .foregroundStyle(Omi.textPrimary)
                 }
             }
         }
@@ -93,130 +51,247 @@ struct NoteDetailView: View {
         } message: {
             Text(scheduleError ?? "")
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(Omi.surface0, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
     }
 
-    // MARK: - Pieces
+    // MARK: - Header
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(note.title)
-                .font(MynaTheme.display(26, weight: .bold))
-                .auroraText()
-            HStack(spacing: 8) {
-                GlowChip(
-                    text: "\(note.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(note.durationMinutes) min",
-                    icon: "clock",
-                    tint: MynaTheme.mint
-                )
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(note.title.isEmpty ? "Untitled conversation" : note.title)
+                .font(Omi.Font.title1)
+                .tracking(-0.4)
+                .foregroundStyle(Omi.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            ChipFlow(spacing: 8) {
+                GlowChip(text: whenLabel, icon: "calendar")
+                if !note.placeName.isEmpty {
+                    GlowChip(text: note.placeName, icon: "mappin.and.ellipse")
+                }
+                if !note.people.isEmpty {
+                    GlowChip(text: peopleLabel, icon: "person.2")
+                }
+                GlowChip(text: note.sourceRef.isEmpty ? "iPhone" : "Bee", icon: note.sourceRef.isEmpty ? "iphone" : "wave.3.right")
                 if !note.modelName.isEmpty {
-                    GlowChip(text: note.modelName, icon: "cpu", tint: MynaTheme.gold)
+                    GlowChip(text: note.modelName, icon: "cpu")
                 }
             }
-            if !note.placeName.isEmpty {
-                GlowChip(text: note.placeName, icon: "mappin.and.ellipse", tint: MynaTheme.cyan)
+        }
+        .padding(.top, Omi.Space.xxs)
+    }
+
+    /// "Today 12:40 PM · 14m", Omi's when chip.
+    private var whenLabel: String {
+        let start = note.startedAt
+        let calendar = Calendar.current
+        let day: String
+        if calendar.isDateInToday(start) {
+            day = "Today"
+        } else if calendar.isDateInYesterday(start) {
+            day = "Yesterday"
+        } else {
+            day = start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        }
+        return "\(day) \(start.formatted(date: .omitted, time: .shortened)) · \(note.durationMinutes)m"
+    }
+
+    private var peopleLabel: String {
+        let first = note.people[0].components(separatedBy: " (").first ?? note.people[0]
+        return note.people.count == 1 ? first : "\(first) + \(note.people.count - 1)"
+    }
+
+    // MARK: - Tabs
+
+    /// Omi's tabs: 15 pt semibold labels 22 pt apart at the leading edge, the
+    /// open one in primary ink with a 2 pt underline on a hairline.
+    private var tabs: some View {
+        HStack(spacing: 22) {
+            ForEach(DetailTab.allCases, id: \.self) { item in
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.easeInOut(duration: 0.2)) { tab = item }
+                } label: {
+                    Text(item.rawValue)
+                        .font(Omi.Font.subhead.weight(.semibold))
+                        .foregroundStyle(tab == item ? Omi.textPrimary : Omi.textTertiary)
+                        .frame(height: 44)
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(tab == item ? Omi.textPrimary : .clear)
+                                .frame(height: 2)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == item ? .isSelected : [])
+            }
+            Spacer()
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Omi.hairline).frame(height: 1)
+        }
+    }
+
+    // MARK: - Summary
+
+    @ViewBuilder
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !note.overview.isEmpty {
+                section("Overview") { Text(note.overview).noteBody() }
+            }
+            if !note.detailedNotes.isEmpty {
+                section("Detailed notes") { Text(note.detailedNotes).noteBody() }
+            }
+            if !note.keyPoints.isEmpty {
+                section("Key points") { bulletList(note.keyPoints) }
+            }
+            if !note.decisions.isEmpty {
+                section("Decisions") { bulletList(note.decisions) }
+            }
+            if !note.actionItems.isEmpty {
+                section("Action items") { actionItemsList }
+            }
+            if !note.detectedEvents.isEmpty {
+                section("Events") { eventsList }
+            }
+            if !note.followUps.isEmpty {
+                section("Follow-ups") { bulletList(note.followUps) }
+            }
+            if !note.people.isEmpty {
+                section("People") { bulletList(note.people) }
+            }
+            if !note.photoIdentifiers.isEmpty {
+                section("Photos") { NotePhotoStrip(identifiers: note.photoIdentifiers) }
+            }
+            if note.overview.isEmpty && note.detailedNotes.isEmpty && note.keyPoints.isEmpty
+                && note.decisions.isEmpty && note.actionItems.isEmpty && note.detectedEvents.isEmpty
+                && note.followUps.isEmpty {
+                Text("No summary for this conversation. The transcript is in the Transcript tab.")
+                    .font(Omi.Font.subhead)
+                    .foregroundStyle(Omi.textTertiary)
+                    .padding(.top, Omi.Space.lg)
             }
             Text("Composed entirely on this iPhone")
-                .font(.system(size: 11, design: .rounded))
-                .foregroundStyle(.white.opacity(0.4))
+                .font(Omi.Font.footnote)
+                .foregroundStyle(Omi.textTertiary)
+                .padding(.top, Omi.Space.xl)
         }
-        .padding(.top, 8)
     }
 
-    private func section(icon: String, title: String, tint: Color, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeading(icon: icon, title: title, tint: tint)
+    /// A heading in Omi's summary style (17 pt semibold) and its body.
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(Omi.Font.headline)
+                .foregroundStyle(Omi.textPrimary)
+                .frame(minHeight: 44, alignment: .bottomLeading)
+                .accessibilityAddTraits(.isHeader)
             content()
         }
-        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 22, glow: tint)
+        .padding(.top, 15)
+        .padding(.bottom, Omi.Space.xxs)
     }
 
-    private func bulletList(_ items: [String], bullet: String, tint: Color) -> some View {
+    private func bulletList(_ items: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(items, id: \.self) { item in
-                HStack(alignment: .top, spacing: 9) {
-                    Text(bullet).foregroundStyle(tint)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("\u{2022}").foregroundStyle(Omi.textTertiary)
                     Text(item).noteBody()
                 }
             }
         }
     }
 
+    /// Omi's action item rows: a circle that fills green when done, the task
+    /// in callout ink, owner and due date in a quieter line.
     private var actionItemsList: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(note.actionItems) { item in
                 Button {
                     toggle(item)
                 } label: {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 12) {
                         Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(item.isDone ? MynaTheme.mint : .white.opacity(0.4))
-                        VStack(alignment: .leading, spacing: 2) {
+                            .font(.system(size: 20))
+                            .foregroundStyle(item.isDone ? Omi.success : Omi.textTertiary)
+                            .frame(width: 24, height: 24)
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(item.task)
-                                .strikethrough(item.isDone, color: .white.opacity(0.5))
-                                .noteBody()
+                                .font(Omi.Font.callout)
+                                .foregroundStyle(item.isDone ? Omi.textSecondary : Omi.textPrimary)
+                                .strikethrough(item.isDone, color: Omi.textSecondary)
+                                .multilineTextAlignment(.leading)
                             if item.owner != nil || item.due != nil {
                                 Text([item.owner, item.due.map { "due \($0)" }].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.system(size: 11, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.45))
+                                    .font(Omi.Font.footnote)
+                                    .foregroundStyle(Omi.textSecondary)
                             }
                         }
-                        Spacer()
+                        Spacer(minLength: 0)
                     }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(item.isDone ? "Completed" : "Not completed")
             }
         }
     }
 
     private var eventsList: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(note.detectedEvents) { event in
                 HStack(alignment: .center, spacing: 12) {
+                    RowTile { Image(systemName: "calendar").font(.system(size: 15, weight: .medium)) }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(event.title)
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text(event.startDate?.formatted(date: .abbreviated, time: .shortened) ?? "“\(event.rawWhen)”")
-                            .font(.system(size: 12, design: .rounded))
-                            .foregroundStyle(MynaTheme.magenta)
+                            .font(Omi.Font.callout)
+                            .foregroundStyle(Omi.textPrimary)
+                        Text(event.startDate?.formatted(date: .abbreviated, time: .shortened) ?? "\u{201C}\(event.rawWhen)\u{201D}")
+                            .font(Omi.Font.footnote)
+                            .foregroundStyle(Omi.textSecondary)
                         if let location = event.location, !location.isEmpty {
                             Text(location)
-                                .font(.system(size: 11, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.5))
+                                .font(Omi.Font.footnote)
+                                .foregroundStyle(Omi.textTertiary)
                         }
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     if event.isScheduled {
-                        GlowChip(text: "On Calendar", icon: "checkmark", tint: MynaTheme.mint)
+                        GlowChip(text: "On Calendar", icon: "checkmark", tint: Omi.success)
                     } else {
-                        Button {
-                            schedule(event)
-                        } label: {
-                            GlowChip(text: "Schedule", icon: "calendar.badge.plus", tint: MynaTheme.cyan)
-                        }
-                        .buttonStyle(.plain)
+                        Button("Schedule") { schedule(event) }
+                            .buttonStyle(OmiButtonStyle(variant: .secondary, compact: true, pill: true))
                     }
                 }
+                .padding(14)
+                .omiCard(radius: Omi.Radius.lg)
             }
         }
     }
 
-    private var transcriptSection: some View {
-        DisclosureGroup {
-            Text(note.transcript)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.55))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 8)
-        } label: {
-            SectionHeading(icon: "waveform", title: "Full Transcript", tint: MynaTheme.mint)
+    // MARK: - Transcript
+
+    private var transcriptTab: some View {
+        VStack(alignment: .leading, spacing: Omi.Space.md) {
+            GlowChip(text: "Transcript · \(note.durationMinutes) min", icon: "text.alignleft")
+                .padding(.top, Omi.Space.md)
+            if note.transcript.isEmpty {
+                Text("No transcript was kept for this conversation.")
+                    .font(Omi.Font.subhead)
+                    .foregroundStyle(Omi.textTertiary)
+            } else {
+                Text(note.transcript)
+                    .font(Omi.Font.callout)
+                    .foregroundStyle(Omi.words)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .tint(.white.opacity(0.6))
-        .padding(18)
-        .glassCard(cornerRadius: 22, glow: MynaTheme.mint)
     }
 
     // MARK: - Actions
@@ -288,8 +363,51 @@ private struct NotePhotoStrip: View {
 
 private extension Text {
     func noteBody() -> some View {
-        font(.system(size: 14, design: .rounded))
-            .foregroundStyle(.white.opacity(0.85))
-            .lineSpacing(3)
+        font(Omi.Font.callout)
+            .foregroundStyle(Omi.words)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Lays chips out left to right, wrapping onto new lines.
+struct ChipFlow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                y += rowHeight + spacing
+                x = 0
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += rowHeight + spacing
+                x = bounds.minX
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }
