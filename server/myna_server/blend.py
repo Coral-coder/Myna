@@ -127,9 +127,18 @@ def vocabulary(store: Store, most: int = 60) -> list[str]:
     """The wearer's own words: people they have named, and capitalised words
     that keep coming up in their notes, conversations and memories."""
     out: list[str] = []
+    # Words the wearer asked for in the Omi app's vocabulary setting come first.
+    try:
+        asked = json.loads(store.get_meta("omi_vocabulary", "[]"))
+    except ValueError:
+        asked = []
+    for word in asked if isinstance(asked, list) else []:
+        word = str(word).strip()
+        if word and word not in out:
+            out.append(word)
     for person in store.browse("person", limit=500):
         name = str(person.get("name") or "").strip()
-        if name and not name.lower().startswith("speaker "):
+        if name and not name.lower().startswith("speaker ") and name not in out:
             out.append(name)
     counts: Counter[str] = Counter()
     texts: list[str] = [str(m.get("content") or "") for m in store.browse("memory", limit=300)]

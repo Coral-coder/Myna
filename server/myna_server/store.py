@@ -212,6 +212,11 @@ class Store:
             )
             self._db.commit()
 
+    def delete_meta(self, key: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM meta WHERE key = ?", (key,))
+            self._db.commit()
+
     def counts(self) -> dict[str, int]:
         with self._lock:
             rows = self._db.execute("SELECT kind, COUNT(*) AS n FROM records WHERE deleted = 0 GROUP BY kind").fetchall()

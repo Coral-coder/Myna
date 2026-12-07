@@ -74,6 +74,15 @@ def speech_and_silence(rate=16000):
 @pytest.mark.parametrize("method,path", [
     ("get", "/v1/conversations"), ("get", "/v3/memories"), ("get", "/v1/action-items"),
     ("get", "/v2/messages"), ("get", "/v1/users/onboarding"), ("get", "/v1/users/me/subscription"),
+    ("get", "/v2/chat-sessions"), ("post", "/v2/chat-sessions"), ("delete", "/v2/chat-sessions/x"),
+    ("post", "/v2/chat/generate-title"), ("delete", "/v2/messages"), ("get", "/v1/users/people"),
+    ("post", "/v1/users/people"), ("get", "/v1/users/people/x"), ("delete", "/v1/users/people/x"),
+    ("put", "/v1/users/time-zone"), ("get", "/v1/users/transcription-preferences"),
+    ("patch", "/v1/users/transcription-preferences"), ("get", "/v1/users/private-cloud-sync"),
+    ("get", "/v1/flags"), ("get", "/v1/announcements/pending"), ("get", "/v1/announcements/changelogs"),
+    ("get", "/v1/candidates"), ("get", "/v1/pending-work"), ("get", "/v1/conversations/live"),
+    ("get", "/v1/conversations/hidden-noise-counts"), ("get", "/v2/firmware/latest"),
+    ("post", "/v2/sync-local-files"),
 ])
 def test_routes_need_pairing(client, method, path):
     assert getattr(client, method)(path).status_code == 401
@@ -245,7 +254,11 @@ def test_chat_send_streams_the_answer_and_keeps_history(client, monkeypatch):
     client.post("/v2/messages", headers=AUTH, json={"text": "And tomorrow?"})
     assert seen["history"][-1] == {"role": "myna", "text": "Line one\nLine two"}
 
-    assert client.delete("/v2/messages", headers=AUTH).json() == {"status": "ok"}
+    cleared = client.delete("/v2/messages", headers=AUTH).json()
+    # The app decodes this as a Message (Omi answers a clear with the chat's first message).
+    for field in ("id", "created_at", "sender", "text", "type"):
+        assert cleared[field]
+    assert cleared["sender"] == "ai"
     assert client.get("/v2/messages", headers=AUTH).json() == []
 
 
@@ -374,3 +387,190 @@ def test_listen_decodes_opus():
             ws.send_bytes(packet)
         segments = json.loads(ws.receive_text())
         assert segments and segments[0]["text"].startswith("heard ")
+
+
+# -- chat sessions -------------------------------------------------------------------
+
+def test_chat_sessions_keep_their_own_history(app, client, monkeypatch):
+    seen = []
+
+    def fake_answer(store, generate, lookup, question, history, embed=None, shell=None, mcp=None):
+        seen.append(history)
+        return {"reply": f"re: {question}", "searched": [], "steps": []}
+
+    monkeypatch.setattr("myna_server.ask.answer", fake_answer)
+    assert client.get("/v2/chat-sessions?offset=0&limit=50", headers=AUTH).json() == []
+
+    # The chat from before sessions existed shows as one session.
+    client.post("/v2/messages", headers=AUTH, json={"text": "old question"})
+    listed = client.get("/v2/chat-sessions", headers=AUTH).json()
+    assert [(s["id"], s["message_count"], s["preview"]) for s in listed] == [("default", 2, "re: old question")]
+
+    made = client.post("/v2/chat-sessions", headers=AUTH, content="{}").json()
+    for field in ("id", "title", "created_at", "updated_at", "message_count", "starred"):
+        assert field in made
+    assert made["message_count"] == 0 and made["title"] == ""
+    sid = made["id"]
+
+    response = client.post(f"/v2/messages?chat_session_id={sid}", headers=AUTH, json={"text": "new question"})
+    done = [f for f in response.text.split("\n\n") if f.startswith("done: ")][0]
+    answered = json.loads(base64.b64decode(done[len("done: "):]))
+    assert answered["chat_session_id"] == sid
+    assert seen[-1] == []                       # the new session starts with no earlier talk
+
+    in_session = client.get(f"/v2/messages?chat_session_id={sid}&offset=0&limit=100", headers=AUTH).json()
+    assert [m["text"] for m in in_session] == ["re: new question", "new question"]
+    legacy = client.get("/v2/messages?app_id=&dropdown_selected=false&limit=100&offset=0", headers=AUTH).json()
+    assert [m["text"] for m in legacy] == ["re: old question", "old question"]
+
+    listed = client.get("/v2/chat-sessions", headers=AUTH).json()
+    assert [s["id"] for s in listed] == [sid, "default"]
+    assert client.get("/v2/chat-sessions?offset=1&limit=1", headers=AUTH).json()[0]["id"] == "default"
+
+    # Clearing one session leaves the other alone.
+    cleared = client.delete(f"/v2/messages?app_id=&chat_session_id={sid}", headers=AUTH).json()
+    assert cleared["sender"] == "ai" and cleared["chat_session_id"] == sid
+    assert client.get(f"/v2/messages?chat_session_id={sid}", headers=AUTH).json() == []
+    assert len(client.get("/v2/messages", headers=AUTH).json()) == 2
+
+    assert client.delete(f"/v2/chat-sessions/{sid}", headers=AUTH).status_code == 204
+    assert [s["id"] for s in client.get("/v2/chat-sessions", headers=AUTH).json()] == ["default"]
+    assert client.get(f"/v2/messages?chat_session_id={sid}", headers=AUTH).status_code == 404
+    assert client.delete(f"/v2/chat-sessions/{sid}", headers=AUTH).status_code == 404
+    assert client.post("/v2/messages?chat_session_id=nope", headers=AUTH, json={"text": "hi"}).status_code == 404
+
+    assert client.delete("/v2/chat-sessions/default", headers=AUTH).status_code == 204
+    assert client.get("/v2/chat-sessions", headers=AUTH).json() == []
+    assert client.get("/v2/messages", headers=AUTH).json() == []
+
+
+def test_chat_title_comes_from_the_model_and_is_kept(app, client):
+    sid = client.post("/v2/chat-sessions", headers=AUTH).json()["id"]
+    named = client.post("/v2/chat/generate-title", headers=AUTH, json={
+        "session_id": sid, "messages": [{"text": "When is the dentist?", "sender": "human"},
+                                        {"text": "Monday at nine.", "sender": "ai"}]}).json()
+    assert named == {"title": "ok"}               # FakeWriter answers "ok"
+    assert client.get("/v2/chat-sessions", headers=AUTH).json()[0]["title"] == "ok"
+    assert client.post("/v2/chat/generate-title", headers=AUTH,
+                       json={"session_id": "missing", "messages": [{"text": "x", "sender": "human"}]}).status_code == 404
+    assert client.post("/v2/chat/generate-title", headers=AUTH,
+                       json={"session_id": sid, "messages": []}).status_code == 400
+
+
+def test_chat_title_falls_back_to_the_first_question(app, client):
+    class Broken:
+        def generate(self, *args):
+            raise RuntimeError("model is off")
+
+    app = create_app(Config(token="secret-token", simple_mode=False), FakeTranscriber(), Broken())
+    app.state.save_config = False
+    client = TestClient(app)
+    sid = client.post("/v2/chat-sessions", headers=AUTH).json()["id"]
+    long_question = "Can you remind me what we decided about the kitchen renovation budget last week please"
+    title = client.post("/v2/chat/generate-title", headers=AUTH, json={
+        "session_id": sid, "messages": [{"text": long_question, "sender": "human"}]}).json()["title"]
+    assert title.startswith("Can you remind me") and title.endswith("…") and len(title) <= 61
+
+
+def test_clean_title():
+    assert omi_api._clean_title('Title: "Dentist plans."\nmore') == "Dentist plans"
+    assert omi_api._clean_title("**Weekend trip**") == "Weekend trip"
+
+
+# -- conversations list --------------------------------------------------------------
+
+def test_conversation_list_leaves_transcripts_to_the_detail(app, client):
+    cid = a_conversation(app)
+    listed = client.get("/v1/conversations?statuses=&include_discarded=false&limit=10&offset=0", headers=AUTH).json()
+    assert listed[0]["id"] == cid and listed[0]["transcript_segments"] == []
+    assert listed[0]["structured"]["title"] == "Dentist plans"
+    assert client.get(f"/v1/conversations/{cid}", headers=AUTH).json()["transcript_segments"]
+
+
+def test_live_and_noise_counts_are_not_taken_for_conversation_ids(app, client):
+    a_conversation(app)
+    assert client.get("/v1/conversations/live", headers=AUTH).json() == {"v3": False, "conversation": None}
+    counts = client.get("/v1/conversations/hidden-noise-counts?start_date=2026-12-01T00:00:00Z"
+                        "&end_date=2026-12-07T00:00:00Z&tz=America/New_York", headers=AUTH)
+    assert counts.status_code == 200 and counts.json() == {"days": []}
+
+
+# -- people ----------------------------------------------------------------------------
+
+def test_people_list_create_rename_pin_delete(app, client):
+    put(app, "person", "voice-1", {"name": "Alex", "createdAt": 1_700_000_000.0, "sampleCount": 4,
+                                   "isNamed": True, "voice": "AAAA"})
+    put(app, "person", "voice-2", {"name": "Speaker 2", "createdAt": 1_700_000_000.0, "sampleCount": 1,
+                                   "isNamed": False, "voice": "AAAA"})
+    listed = client.get("/v1/users/people?include_speech_samples=true&include_stats=true", headers=AUTH).json()
+    assert [(p["id"], p["name"]) for p in listed] == [("voice-1", "Alex")]
+    for field in ("id", "name", "created_at", "pinned", "speech_samples"):
+        assert field in listed[0]
+
+    made = client.post("/v1/users/people", headers=AUTH, json={"name": "  Jordan  "}).json()
+    assert made["name"] == "Jordan"
+    stored = app.state.store.get("person", made["id"])
+    assert stored["isNamed"] is True and stored["voice"] == "" and stored["sampleCount"] == 0
+    assert client.post("/v1/users/people", headers=AUTH, json={"name": " "}).status_code == 400
+
+    assert client.patch(f"/v1/users/people/{made['id']}/name?value=Jordan%20Lee", headers=AUTH).status_code == 200
+    assert client.patch(f"/v1/users/people/{made['id']}/pinned?value=true", headers=AUTH).status_code == 200
+    one = client.get(f"/v1/users/people/{made['id']}?include_speech_samples=false", headers=AUTH).json()
+    assert one["name"] == "Jordan Lee" and one["pinned"] is True and one["pinned_at"]
+    assert client.get(f"/v1/users/people/{made['id']}/voice-matches", headers=AUTH).json() == {"matches": []}
+
+    assert client.delete(f"/v1/users/people/{made['id']}", headers=AUTH).status_code == 204
+    assert app.state.store.get("person", made["id"]) is None
+    assert client.get(f"/v1/users/people/{made['id']}", headers=AUTH).status_code == 404
+    assert client.get("/v1/users/people/voice-2", headers=AUTH).status_code == 404   # an unnamed voice
+
+
+# -- settings ----------------------------------------------------------------------------
+
+def test_time_zone_and_transcription_preferences(app, client):
+    assert client.put("/v1/users/time-zone", headers=AUTH, json={"time_zone": "America/New_York"}).json() == {
+        "status": "ok"}
+    assert app.state.store.get_meta(omi_api.TIME_ZONE_KEY) == "America/New_York"
+    assert client.put("/v1/users/time-zone", headers=AUTH, json={}).status_code == 400
+
+    prefs = client.get("/v1/users/transcription-preferences", headers=AUTH).json()
+    assert prefs["single_language_mode"] is True and prefs["vocabulary"] == [] and prefs["language"] == "en"
+    ok = client.patch("/v1/users/transcription-preferences", headers=AUTH,
+                      json={"single_language_mode": None, "vocabulary": ["Shellz", " Titusville ", "shellz", ""]})
+    assert ok.json() == {"status": "ok"}
+    assert client.get("/v1/users/transcription-preferences", headers=AUTH).json()["vocabulary"] == [
+        "Shellz", "Titusville"]
+    # The recognizers are told to listen for those words first.
+    from myna_server import blend
+    assert blend.vocabulary(app.state.store)[:2] == ["Shellz", "Titusville"]
+    # The server can't switch to listening for several languages, so it says so.
+    refused = client.patch("/v1/users/transcription-preferences", headers=AUTH,
+                           json={"single_language_mode": False, "vocabulary": None})
+    assert refused.status_code == 400
+
+    assert client.get("/v1/users/private-cloud-sync", headers=AUTH).json() == {"private_cloud_sync_enabled": False}
+
+
+# -- startup reads with nothing behind them ------------------------------------------------
+
+def test_startup_reads_answer_none_instead_of_404(client):
+    assert client.get("/v1/flags?surface=mobile", headers=AUTH).json() == {"flags": [], "version": None}
+    assert client.get("/v1/announcements/pending?app_version=1.0&platform=ios&trigger=app_launch",
+                      headers=AUTH).json() == []
+    assert client.get("/v1/announcements/changelogs?limit=5", headers=AUTH).json() == []
+    assert client.get("/v1/candidates?surface=suggested", headers=AUTH).json() == {"candidates": [], "has_more": False}
+    work = client.get("/v1/pending-work", headers=AUTH).json()
+    assert work["enabled"] is False and work["items"] == [] and work["attention_unseen_count"] == 0
+    # Firmware: not "up to date" (this server doesn't know), so not the 404 the app reads that way.
+    for path in ("/v2/firmware/latest?device_model=Omi%20CV%201&firmware_revision=1",
+                 "/v2/firmware/stable?device_model=Omi%20CV%201"):
+        response = client.get(path, headers=AUTH)
+        assert response.status_code == 501 and "firmware" in response.json()["detail"]
+
+
+def test_offline_recordings_are_refused_so_the_phone_keeps_them(client):
+    response = client.post("/v2/sync-local-files?conversation_id=c1", headers=AUTH,
+                           files={"files": ("audio_omi_opus_16000_1_fs160_1700000000.bin", b"\x00" * 64)})
+    assert response.status_code == 400
+    body = response.json()
+    assert body["code"] == "server_refused" and "phone" in body["detail"]

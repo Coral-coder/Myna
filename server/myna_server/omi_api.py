@@ -26,7 +26,7 @@ from typing import Any, Callable
 import numpy as np
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from . import omi_stt
 from .store import Store
@@ -35,6 +35,8 @@ UID = "myna"                 # one person per server; the app needs some uid
 CHAT_KEY = "omi_chat"        # chat history lives in the meta table, not in synced records
 CHAT_KEEP = 400              # messages kept
 NO_LIMIT = 10**12            # "unlimited" for the plan numbers the app shows
+TIME_ZONE_KEY = "omi_time_zone"
+VOCABULARY_KEY = "omi_vocabulary"   # words the app asked the recognizers to listen for
 
 
 # -- small helpers ---------------------------------------------------------------
@@ -212,24 +214,142 @@ def item_json(record_id: str, data: dict) -> dict:
     }
 
 
-# -- chat ----------------------------------------------------------------------------
+# -- people and settings ----------------------------------------------------------------
 
-def chat_history(store: Store) -> list[dict]:
+def is_named(data: dict) -> bool:
+    """A person the wearer has named. The phone also keeps voices it only
+    numbered ("Speaker 3"); those aren't people yet."""
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return False
+    if "isNamed" in data:
+        return bool(data["isNamed"])
+    return not name.lower().startswith("speaker ")
+
+
+def person_json(person_id: str, data: dict) -> dict:
+    """One person in the shape of Omi's Person."""
+    created = data.get("createdAt") or data.get("at")
+    return {
+        "id": person_id, "name": str(data.get("name") or ""),
+        "created_at": iso(created), "updated_at": iso(data.get("updatedAt") or created),
+        "pinned": bool(data.get("pinned")), "pinned_at": iso(data.get("pinnedAt")),
+        "speech_samples": [], "speech_samples_version": 3,
+    }
+
+
+def user_vocabulary(store: Store) -> list[str]:
     try:
-        history = json.loads(store.get_meta(CHAT_KEY, "[]"))
+        words = json.loads(store.get_meta(VOCABULARY_KEY, "[]"))
+    except ValueError:
+        return []
+    return [str(word) for word in words if str(word).strip()] if isinstance(words, list) else []
+
+
+# -- chat ----------------------------------------------------------------------------
+#
+# Chat lives in the meta table, not in synced records. The history the server
+# kept before chat sessions existed (CHAT_KEY) is the session "default"; every
+# session the app starts gets its own history under CHAT_KEY:<id>, and the
+# list of sessions (title and times) is kept under SESSIONS_KEY.
+
+SESSIONS_KEY = "omi_chat_sessions"
+DEFAULT_SESSION = "default"
+_chat_lock = threading.Lock()
+
+
+def _history_key(session_id: str | None) -> str:
+    if not session_id or session_id == DEFAULT_SESSION:
+        return CHAT_KEY
+    return f"{CHAT_KEY}:{session_id}"
+
+
+def chat_history(store: Store, session_id: str | None = None) -> list[dict]:
+    try:
+        history = json.loads(store.get_meta(_history_key(session_id), "[]"))
         return history if isinstance(history, list) else []
     except ValueError:
         return []
 
 
-def _chat_message(sender: str, text: str) -> dict:
-    return {"id": str(uuid.uuid4()), "created_at": iso(time.time()), "sender": sender, "text": text,
-            "type": "text", "memories_id": [], "files_id": [], "files": [], "memories": [], "reported": False}
+def _chat_message(sender: str, text: str, session_id: str | None = None) -> dict:
+    message = {"id": str(uuid.uuid4()), "created_at": iso(time.time()), "sender": sender, "text": text,
+               "type": "text", "memories_id": [], "files_id": [], "files": [], "memories": [], "reported": False}
+    if session_id:
+        message["chat_session_id"] = session_id
+    return message
 
 
-def _save_chat(store: Store, *messages: dict) -> None:
-    history = chat_history(store) + list(messages)
-    store.set_meta(CHAT_KEY, json.dumps(history[-CHAT_KEEP:]))
+def chat_sessions(store: Store) -> dict[str, dict]:
+    """Every session the app started, by id: {"title", "created_at", "updated_at"}.
+    The "default" entry, when there is one, only holds the old history's title."""
+    try:
+        sessions = json.loads(store.get_meta(SESSIONS_KEY, "{}"))
+        return sessions if isinstance(sessions, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _save_sessions(store: Store, sessions: dict[str, dict]) -> None:
+    store.set_meta(SESSIONS_KEY, json.dumps(sessions))
+
+
+def session_exists(store: Store, session_id: str | None) -> bool:
+    return not session_id or session_id == DEFAULT_SESSION or session_id in chat_sessions(store)
+
+
+def _save_chat(store: Store, *messages: dict, session_id: str | None = None) -> None:
+    with _chat_lock:
+        history = chat_history(store, session_id) + list(messages)
+        store.set_meta(_history_key(session_id), json.dumps(history[-CHAT_KEEP:]))
+        if session_id and session_id != DEFAULT_SESSION:
+            sessions = chat_sessions(store)
+            if session_id in sessions:
+                sessions[session_id]["updated_at"] = iso(time.time())
+                _save_sessions(store, sessions)
+
+
+def session_json(store: Store, session_id: str, info: dict) -> dict:
+    """One session in the shape of Omi's ChatSessionResponse."""
+    history = chat_history(store, session_id)
+    last = history[-1] if history else None
+    created = info.get("created_at") or (history[0].get("created_at") if history else None) or iso(time.time())
+    updated = max(str(info.get("updated_at") or created), str((last or {}).get("created_at") or created))
+    preview = str(last.get("text") or "")[:200] if last else None
+    return {"id": session_id, "title": str(info.get("title") or ""), "preview": preview, "created_at": created,
+            "updated_at": updated, "message_count": len(history), "starred": False, "app_id": None,
+            "plugin_id": None}
+
+
+def all_sessions(store: Store) -> list[dict]:
+    """The app's sessions, newest first. The old history shows as one more
+    session while it holds messages."""
+    sessions = chat_sessions(store)
+    rows = [session_json(store, session_id, info) for session_id, info in sessions.items()
+            if session_id != DEFAULT_SESSION]
+    if chat_history(store, DEFAULT_SESSION):
+        rows.append(session_json(store, DEFAULT_SESSION, sessions.get(DEFAULT_SESSION, {})))
+    rows.sort(key=lambda row: row["updated_at"], reverse=True)
+    return rows
+
+
+def _clean_title(text: str) -> str:
+    """A model's answer as a short title: its first line, without quotes or a label."""
+    line = next((part.strip() for part in str(text or "").splitlines() if part.strip()), "")
+    line = line.strip().strip("*#").strip()
+    if line.lower().startswith("title:"):
+        line = line[len("title:"):].strip()
+    line = line.strip("\"'“”‘’").strip().rstrip(".").strip()
+    return _short(line)
+
+
+def _short(text: str, most: int = 60) -> str:
+    text = " ".join(str(text or "").split())
+    if len(text) <= most:
+        return text
+    cut = text[:most]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > most // 2 else cut).rstrip(" ,.;:") + "…"
 
 
 # -- the routes ----------------------------------------------------------------------
@@ -249,6 +369,7 @@ def register(
     stats: dict,
     language: Callable[[], str] = lambda: "en",
     tracker=None,
+    generate: Callable[[str, str, int], str] | None = None,
 ) -> None:
     """Add the Omi app's routes to the server."""
 
@@ -282,6 +403,138 @@ def register(
             "chat_quota_allowed": True, "chat_quota_used": 0.0, "chat_quota_percent": 0.0,
         }
 
+    @app.put("/v1/users/time-zone")
+    def user_time_zone(payload: dict = Body(default_factory=dict), _: None = Depends(paired)) -> dict:
+        zone = str(payload.get("time_zone") or "").strip()
+        if not zone or len(zone) > 64:
+            raise HTTPException(status_code=400, detail="A time zone name is needed.")
+        store.set_meta(TIME_ZONE_KEY, zone)
+        return {"status": "ok"}
+
+    @app.get("/v1/users/transcription-preferences")
+    def transcription_preferences(_: None = Depends(paired)) -> dict:
+        # The server hears one language (the same answer PATCH /v1/users/language gives).
+        return {"language": language(), "single_language_mode": True, "uses_custom_stt": False,
+                "custom_stt_since": None, "vocabulary": user_vocabulary(store)}
+
+    @app.patch("/v1/users/transcription-preferences")
+    def transcription_preferences_update(payload: dict = Body(default_factory=dict),
+                                         _: None = Depends(paired)) -> dict:
+        if payload.get("single_language_mode") is False:
+            raise HTTPException(status_code=400, detail="This server always listens for one language.")
+        words = payload.get("vocabulary")
+        if words is not None:
+            if not isinstance(words, list):
+                raise HTTPException(status_code=400, detail="Vocabulary is a list of words.")
+            kept: list[str] = []
+            for word in words:
+                word = " ".join(str(word or "").split())[:60]
+                if word and word.lower() not in {k.lower() for k in kept}:
+                    kept.append(word)
+            store.set_meta(VOCABULARY_KEY, json.dumps(kept[:200]))
+        return {"status": "ok"}
+
+    @app.get("/v1/users/private-cloud-sync")
+    def private_cloud_sync(_: None = Depends(paired)) -> dict:
+        # Recordings stay on this computer; nothing is synced to anyone's cloud.
+        return {"private_cloud_sync_enabled": False}
+
+    # -- people: the named voices the phone keeps (records of kind "person") ---------------
+
+    @app.get("/v1/users/people")
+    def people_list(_: None = Depends(paired)) -> list[dict]:
+        return [person_json(row["id"], row) for row in store.browse("person", limit=2000) if is_named(row)]
+
+    @app.post("/v1/users/people")
+    def person_create(payload: dict = Body(default_factory=dict), _: None = Depends(paired)) -> dict:
+        name = " ".join(str(payload.get("name") or "").split())[:100]
+        if not name:
+            raise HTTPException(status_code=400, detail="A person needs a name.")
+        person_id = str(uuid.uuid4()).upper()
+        # No voice yet: the phone learns it when this person is heard and named.
+        data = {"name": name, "createdAt": time.time(), "sampleCount": 0, "isNamed": True, "voice": ""}
+        _put(store, "person", person_id, data)
+        return person_json(person_id, data)
+
+    def _person(person_id: str) -> dict:
+        data = store.get("person", person_id)
+        if data is None or not is_named(data):
+            raise HTTPException(status_code=404, detail="Person not found.")
+        return data
+
+    @app.get("/v1/users/people/{person_id}")
+    def person_get(person_id: str, _: None = Depends(paired)) -> dict:
+        return person_json(person_id, _person(person_id))
+
+    @app.get("/v1/users/people/{person_id}/voice-matches")
+    def person_voice_matches(person_id: str, _: None = Depends(paired)) -> dict:
+        _person(person_id)
+        return {"matches": []}   # voices are matched on the phone, not here
+
+    @app.patch("/v1/users/people/{person_id}/name")
+    def person_rename(person_id: str, value: str, _: None = Depends(paired)) -> dict:
+        name = " ".join(value.split())[:100]
+        if not name:
+            raise HTTPException(status_code=400, detail="A person needs a name.")
+        data = _person(person_id)
+        _put(store, "person", person_id, {**data, "name": name, "isNamed": True, "updatedAt": time.time()})
+        return {"status": "ok"}
+
+    @app.patch("/v1/users/people/{person_id}/pinned")
+    def person_pin(person_id: str, value: bool, _: None = Depends(paired)) -> dict:
+        data = _person(person_id)
+        _put(store, "person", person_id, {**data, "pinned": value, "pinnedAt": time.time() if value else None,
+                                          "updatedAt": time.time()})
+        return {"status": "ok"}
+
+    @app.delete("/v1/users/people/{person_id}", status_code=204)
+    def person_delete(person_id: str, _: None = Depends(paired)) -> Response:
+        _person(person_id)
+        _put(store, "person", person_id, None)
+        return Response(status_code=204)
+
+    # -- what the app asks on launch that this server has nothing for -------------------
+    # Each is the answer the app reads as "none": Omi's own experiments, announcements,
+    # suggestions and background work don't exist on your own server.
+
+    @app.get("/v1/flags")
+    def flags(_: None = Depends(paired)) -> dict:
+        return {"flags": [], "version": None}
+
+    @app.get("/v1/announcements/pending")
+    def announcements_pending(_: None = Depends(paired)) -> list:
+        return []
+
+    @app.get("/v1/announcements/changelogs")
+    def announcements_changelogs(_: None = Depends(paired)) -> list:
+        return []
+
+    @app.get("/v1/candidates")
+    def candidates(_: None = Depends(paired)) -> dict:
+        return {"candidates": [], "has_more": False}
+
+    @app.get("/v1/pending-work")
+    def pending_work(_: None = Depends(paired)) -> dict:
+        return {"enabled": False, "attention_unseen_count": 0, "items": [], "home_processing_today": False}
+
+    @app.get("/v2/firmware/latest")
+    @app.get("/v2/firmware/stable")
+    def firmware(_: None = Depends(paired)) -> None:
+        # Not "no newer firmware": this server simply doesn't know. The app reads
+        # any answer but 200 as a check that couldn't be made.
+        raise HTTPException(status_code=501, detail="This server doesn't offer firmware updates.")
+
+    # -- offline recordings ---------------------------------------------------------------
+
+    @app.post("/v2/sync-local-files")
+    def sync_local_files(_: None = Depends(paired)) -> JSONResponse:
+        # A definite refusal (400): the app keeps the audio on the phone and marks it as
+        # not taken, instead of retrying or deleting it. Taking it would need the WAL
+        # file format and the job/receipt contract, which this server doesn't have yet.
+        return JSONResponse(status_code=400, content={
+            "code": "server_refused",
+            "detail": "This server can't take offline recordings yet. They stay on your phone."})
+
     # -- conversations --------------------------------------------------------------------
 
     @app.get("/v1/conversations")
@@ -301,7 +554,8 @@ def register(
             if starred is not None and bool(row.get("starred")) != starred:
                 continue
             picked.append(row)
-        return [conversation_json(store, row) for row in picked[offset: offset + limit]]
+        # Like Omi's list: no transcripts; the app reads them when a conversation opens.
+        return [conversation_json(store, row, with_transcript=False) for row in picked[offset: offset + limit]]
 
     @app.post("/v1/conversations/search")
     def conversations_search(payload: dict = Body(default_factory=dict), _: None = Depends(paired)) -> dict:
@@ -314,6 +568,15 @@ def register(
         chosen = rows[(page - 1) * per_page: page * per_page]
         return {"items": [conversation_json(store, row) for row in chosen], "current_page": page,
                 "per_page": per_page, "total_pages": pages}
+
+    @app.get("/v1/conversations/live")
+    def conversations_live(_: None = Depends(paired)) -> dict:
+        # Conversations here are written up after the fact; there is no live one to show.
+        return {"v3": False, "conversation": None}
+
+    @app.get("/v1/conversations/hidden-noise-counts")
+    def hidden_noise_counts(_: None = Depends(paired)) -> dict:
+        return {"days": []}   # nothing is folded away as noise here
 
     @app.get("/v1/conversations/{conversation_id}")
     def conversation_get(conversation_id: str, _: None = Depends(paired)) -> dict:
@@ -486,24 +749,97 @@ def register(
 
     # -- chat ----------------------------------------------------------------------------
 
+    def _session(session_id: str | None) -> str | None:
+        if not session_exists(store, session_id):
+            raise HTTPException(status_code=404, detail="Chat not found.")
+        return session_id or None
+
+    @app.get("/v2/chat-sessions")
+    def sessions_list(offset: int = 0, limit: int = 50, _: None = Depends(paired)) -> list[dict]:
+        return all_sessions(store)[max(0, offset): max(0, offset) + max(1, min(limit, 500))]
+
+    @app.post("/v2/chat-sessions")
+    def session_create(_: None = Depends(paired)) -> dict:
+        session_id = uuid.uuid4().hex
+        now = iso(time.time())
+        with _chat_lock:
+            sessions = chat_sessions(store)
+            sessions[session_id] = {"title": "", "created_at": now, "updated_at": now}
+            _save_sessions(store, sessions)
+        return session_json(store, session_id, sessions[session_id])
+
+    @app.delete("/v2/chat-sessions/{session_id}", status_code=204)
+    def session_delete(session_id: str, _: None = Depends(paired)) -> Response:
+        with _chat_lock:
+            sessions = chat_sessions(store)
+            if session_id != DEFAULT_SESSION and session_id not in sessions:
+                raise HTTPException(status_code=404, detail="Chat not found.")
+            sessions.pop(session_id, None)
+            _save_sessions(store, sessions)
+            if session_id == DEFAULT_SESSION:
+                store.set_meta(CHAT_KEY, "[]")
+            else:
+                store.delete_meta(_history_key(session_id))
+        return Response(status_code=204)
+
+    @app.post("/v2/chat/generate-title")
+    async def session_title(payload: dict = Body(default_factory=dict), _: None = Depends(paired)) -> dict:
+        session_id = str(payload.get("session_id") or "") or DEFAULT_SESSION
+        _session(session_id)
+        given = [m for m in payload.get("messages") or [] if isinstance(m, dict) and str(m.get("text") or "").strip()]
+        if not given:
+            given = [{"text": m.get("text", ""), "sender": m.get("sender", "")}
+                     for m in chat_history(store, session_id) if str(m.get("text") or "").strip()]
+        if not given:
+            raise HTTPException(status_code=400, detail="Nothing has been said in this chat yet.")
+        given = given[:10]
+        title = ""
+        if generate is not None:
+            talk = "\n".join(f"{'Me' if m.get('sender') == 'human' else 'Myna'}: {str(m['text']).strip()[:500]}"
+                             for m in given)
+            try:
+                title = _clean_title(await run_in_threadpool(
+                    generate, "Name this chat in a few words, like a short title. Reply with the title only.",
+                    talk, 24))
+            except Exception:
+                title = ""
+        if not title:
+            # No model answer: the chat's first question, shortened.
+            first = next((m for m in given if m.get("sender") == "human"), given[0])
+            title = _short(str(first["text"]))
+        with _chat_lock:
+            sessions = chat_sessions(store)
+            info = sessions.get(session_id, {})
+            sessions[session_id] = {**info, "title": title}
+            _save_sessions(store, sessions)
+        return {"title": title}
+
     @app.get("/v2/messages")
-    def messages_list(limit: int = 100, offset: int = 0, _: None = Depends(paired)) -> list[dict]:
-        history = list(reversed(chat_history(store)))    # newest first, as Omi sends them
+    def messages_list(limit: int = 100, offset: int = 0, chat_session_id: str | None = None,
+                      _: None = Depends(paired)) -> list[dict]:
+        session_id = _session(chat_session_id)
+        history = list(reversed(chat_history(store, session_id)))    # newest first, as Omi sends them
         return history[offset: offset + max(1, min(limit, 1000))]
 
     @app.delete("/v2/messages")
-    def messages_clear(_: None = Depends(paired)) -> dict:
-        store.set_meta(CHAT_KEY, "[]")
-        return {"status": "ok"}
+    def messages_clear(chat_session_id: str | None = None, _: None = Depends(paired)) -> dict:
+        session_id = _session(chat_session_id)
+        with _chat_lock:
+            store.set_meta(_history_key(session_id), "[]")
+        # The app shows the message this returns as the chat's new start (Omi sends a
+        # greeting). It is not kept: the cleared chat stays empty.
+        return _chat_message("ai", "Chat cleared.", session_id)
 
     @app.post("/v2/messages")
-    async def message_send(payload: dict = Body(...), _: None = Depends(paired)):
+    async def message_send(payload: dict = Body(...), chat_session_id: str | None = None,
+                           _: None = Depends(paired)):
         text = str(payload.get("text") or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="Say something first.")
+        session_id = _session(chat_session_id)
         earlier = [{"role": "me" if m.get("sender") == "human" else "myna", "text": m.get("text", "")}
-                   for m in chat_history(store)[-20:]]
-        asked = _chat_message("human", text)
+                   for m in chat_history(store, session_id)[-20:]]
+        asked = _chat_message("human", text, session_id)
 
         async def frames():
             job = asyncio.ensure_future(run_in_threadpool(answer, text, earlier))
@@ -521,8 +857,8 @@ def register(
                 yield "error: " + json.dumps({"message": "No answer came back."}) + "\n\n"
                 return
             yield "data: " + reply.replace("\r\n", "\n").replace("\n", "__CRLF__") + "\n\n"
-            answered = _chat_message("ai", reply)
-            await run_in_threadpool(_save_chat, store, asked, answered)
+            answered = _chat_message("ai", reply, session_id)
+            await run_in_threadpool(lambda: _save_chat(store, asked, answered, session_id=session_id))
             yield "done: " + base64.b64encode(json.dumps(answered).encode()).decode() + "\n\n"
 
         return StreamingResponse(frames(), media_type="text/plain")
