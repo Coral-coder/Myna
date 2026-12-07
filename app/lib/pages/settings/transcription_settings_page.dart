@@ -24,6 +24,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/stt_request_credentials.dart';
+import 'package:omi/myna/myna_server_link.dart';
+import 'package:omi/myna/myna_server_status.dart';
+import 'package:omi/myna/myna_transcription.dart';
 import 'package:omi/pages/on_device/on_device_settings_page.dart';
 import 'package:omi/pages/settings/transcription/json_editor_page.dart';
 import 'package:omi/pages/settings/transcription/stt_language.dart';
@@ -133,6 +136,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
     _urlController.addListener(_updateModelPresence);
     _loadConfig();
     _checkConnectedDevice();
+    unawaited(refreshMynaServerAddress());
     // Initial check
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateModelPresence();
@@ -790,8 +794,8 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
                       children: [
                         OmiSettingsRow.toggle(
                           leading: const Icon(Icons.cloud_upload_outlined),
-                          title: context.l10n.sendRawAudioToOmi,
-                          subtitle: context.l10n.sendRawAudioToOmiDescription,
+                          title: 'Send raw audio to Myna',
+                          subtitle: 'Turn off to keep raw audio off your Myna Server. Transcripts still go to it.',
                           value: _sendRawAudioToOmi,
                           onChanged: (value) => setState(() {
                             _sendRawAudioToOmi = value;
@@ -805,7 +809,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
                     const CustomSttLogsSection(),
                   ] else if (_currentMode == TranscriptionMode.omi)
                     Text(
-                      context.l10n.omiTranscriptionOptimized,
+                      MynaTranscription.description,
                       style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.5),
                     ),
                   const SizedBox(height: 100),
@@ -900,7 +904,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   String _modeLabel(TranscriptionMode mode) {
     switch (mode) {
       case TranscriptionMode.omi:
-        return context.l10n.transcriptionSourceOmi;
+        return MynaTranscription.name;
       case TranscriptionMode.onDevice:
         return context.l10n.onDevice;
       case TranscriptionMode.cloudProvider:
@@ -990,9 +994,12 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
         OmiSettingsGroup(
           header: l10n.transcribeWith,
           children: [
-            row(TranscriptionMode.omi, l10n.omiCloud,
-                subtitle: cloudUsageLine(context, usage.subscription, showSubscriptionUI: usage.showSubscriptionUI),
-                key: const Key('transcription_source_omi')),
+            ListenableBuilder(
+              listenable: MynaServerStatus.instance,
+              builder: (context, _) => row(TranscriptionMode.omi, MynaTranscription.name,
+                  subtitle: MynaTranscription.statusLine(MynaServerStatus.instance),
+                  key: const Key('transcription_source_omi')),
+            ),
             row(TranscriptionMode.onDevice, l10n.thisPhone,
                 subtitle: mode == TranscriptionMode.onDevice && _phoneReady ? l10n.onDeviceReady : null,
                 key: const Key('transcription_source_phone')),
@@ -1007,8 +1014,6 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
         OmiSettingsGroup(
           header: l10n.advanced,
           children: [
-            row(TranscriptionMode.omiParakeet, _modeLabel(TranscriptionMode.omiParakeet),
-                key: const Key('transcription_source_parakeet')),
             row(TranscriptionMode.cloudProvider, _modeLabel(TranscriptionMode.cloudProvider),
                 key: const Key('transcription_source_cloud_provider')),
           ],

@@ -7,6 +7,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/myna/myna_transcription.dart';
 import 'package:omi/myna/myna_features.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
@@ -171,7 +172,7 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
   final _prefs = SharedPreferencesUtil();
 
   String _transcriptionValue() {
-    return _prefs.useCustomStt ? SttProviderConfig.get(_prefs.customSttConfig.provider).displayName : 'Omi';
+    return _prefs.useCustomStt ? SttProviderConfig.get(_prefs.customSttConfig.provider).displayName : MynaTranscription.name;
   }
 
   String _voiceResponseModeLabel(int mode) {

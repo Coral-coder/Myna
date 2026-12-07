@@ -7,6 +7,7 @@
 // the app instead of the full UI tree.
 import 'package:omi/myna/myna_first_launch.dart';
 import 'package:omi/myna/myna_legacy_devices.dart';
+import 'package:omi/myna/myna_transcription.dart';
 import 'package:omi/myna/myna_startup_watchdog.dart';
 import 'package:omi/myna/myna_server_link.dart';
 import 'package:omi/myna/myna_session.dart';
@@ -244,6 +245,11 @@ Future _init() async {
   await PhysicalQualification.startupStage(
     'myna_legacy_devices',
     () => MynaLegacyDevices.importAtLaunch().timeout(const Duration(seconds: 5), onTimeout: () {}),
+  );
+  // Live transcription goes to the Myna Server, not a phone or provider setting left from before.
+  await PhysicalQualification.startupStage(
+    'myna_transcription',
+    () => MynaTranscription.useMynaAtLaunch().timeout(const Duration(seconds: 3), onTimeout: () {}),
   );
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
   SharedPreferencesUtil().retireTranscribeLater();
