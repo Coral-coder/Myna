@@ -50,23 +50,13 @@ void main() {
       expect(AccessoryCatalog.deviceTypeFor(), isNull);
     });
 
-    test('both Info plists declare every descriptor and keep the iOS 17 Bluetooth prompt', () {
+    test('Myna keeps the classic Bluetooth path: no AccessorySetupKit in either Info plist', () {
+      // AccessorySetupKit hides every accessory it has not authorized from
+      // CoreBluetooth, which hid the Bee paired by the old Myna app, and its
+      // picker failed on the user's phone. Myna scans with CoreBluetooth.
       for (final path in ['ios/Runner/Info.plist', 'ios/Runner/Info-Dev.plist']) {
         final plist = File(path).readAsStringSync();
-        expect(plistArray(plist, 'NSAccessorySetupKitSupports'), contains('Bluetooth'), reason: path);
-        final services =
-            plistArray(plist, 'NSAccessorySetupBluetoothServices').map(AccessoryCatalog.normalizeUuid).toSet();
-        final companies = plistArray(plist, 'NSAccessorySetupBluetoothCompanyIdentifiers')
-            .map((id) => int.parse(id, radix: 16))
-            .toSet();
-        for (final entry in AccessoryCatalog.entries) {
-          if (entry.serviceUuid != null) {
-            expect(services, contains(AccessoryCatalog.normalizeUuid(entry.serviceUuid!)),
-                reason: '$path ${entry.name}');
-          }
-          if (entry.companyId != null) expect(companies, contains(entry.companyId), reason: '$path ${entry.name}');
-        }
-        // iOS 17 and older ignore AccessorySetupKit and still ask for Bluetooth.
+        expect(plist, isNot(contains('NSAccessorySetupKitSupports')), reason: path);
         expect(plist, contains('<key>NSBluetoothAlwaysUsageDescription</key>'), reason: path);
       }
     });

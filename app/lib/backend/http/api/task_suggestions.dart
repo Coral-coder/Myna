@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/backend/schema/gen/task_intelligence_wire.g.dart' as wire;
 
 typedef TaskSuggestion = wire.GeneratedCandidateRecord;
@@ -9,11 +10,17 @@ typedef TaskSuggestionReceipt = wire.GeneratedCandidateResolutionReceipt;
 /// Uses the same server-owned proposal, generation and acceptance contracts as desktop.
 /// A summary request identifies a stored row; it never supplies a new task payload.
 class TaskSuggestionsApi {
-  TaskSuggestionsApi({required String baseUrl, ApiSend? send})
-      : _baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/',
+  /// With no [baseUrl], every call reads the current Myna Server address, so
+  /// a change of address (LAN to Tailscale) reaches calls already in flight.
+  TaskSuggestionsApi({String? baseUrl, ApiSend? send})
+      : _fixedBaseUrl = baseUrl,
         _send = send;
 
-  final String _baseUrl;
+  final String? _fixedBaseUrl;
+  String get _baseUrl {
+    final url = _fixedBaseUrl ?? Env.apiBaseUrl ?? 'http://127.0.0.1:8000/';
+    return url.endsWith('/') ? url : '$url/';
+  }
   final ApiSend? _send;
 
   Map<String, dynamic> _object(String body) {

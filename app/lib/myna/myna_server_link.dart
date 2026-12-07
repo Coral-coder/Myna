@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:omi/env/env.dart';
 import 'package:omi/myna/myna_pairing.dart';
+import 'package:omi/myna/myna_server_status.dart';
 import 'package:omi/myna/myna_tailnet.dart';
 
 /// Points every API call and the /v4/listen socket at [address], one of the
@@ -28,6 +29,7 @@ Future<bool> restoreMynaServer({Duration wait = const Duration(seconds: 4)}) asy
   final pairing = await server.load();
   if (pairing == null) {
     Env.clearApiBaseUrlOverride();
+    MynaServerStatus.instance.checked(null, paired: false);
     return false;
   }
   // Once Tailscale connects (it can take a few seconds after launch), ask
@@ -51,17 +53,40 @@ Future<bool> restoreMynaServer({Duration wait = const Duration(seconds: 4)}) asy
 }
 
 /// Asks every paired address again (after the phone moves between home and
-/// away, say) and uses the one that answers.
-Future<void> refreshMynaServerAddress() async {
+/// away, say) and uses the one that answers. While nothing answers it asks
+/// again every [mynaServerRetryEvery], so the app finds the server on its own
+/// once the PC or Tailscale comes back.
+Future<void> refreshMynaServerAddress() => _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+
+const Duration mynaServerRetryEvery = Duration(seconds: 20);
+Future<void>? _refreshing;
+Timer? _retry;
+
+Future<void> _refresh() async {
   MynaTailnet.instance.onConnected ??= () => unawaited(refreshMynaServerAddress());
   final server = MynaServer.instance;
-  final found = await server.checkAddresses();
+  final status = MynaServerStatus.instance;
+  status.checking(paired: server.isPaired);
+  Uri? found;
+  try {
+    found = await server.checkAddresses();
+  } on Object {
+    found = null;
+  }
+  status.checked(found, paired: server.isPaired);
   if (found != null) {
+    _retry?.cancel();
+    _retry = null;
     useMynaServerAddress(found);
     return;
   }
   // Nothing answered yet: keep the Tailscale forwarder in use (it carries
   // requests once Tailscale connects), never a raw 100.x address.
   final pairing = server.pairing;
-  if (pairing != null) useMynaServerAddress(server.answeredAddress ?? preferredMynaServerAddress(pairing));
+  if (pairing == null) return;
+  useMynaServerAddress(server.answeredAddress ?? preferredMynaServerAddress(pairing));
+  _retry ??= Timer(mynaServerRetryEvery, () {
+    _retry = null;
+    unawaited(refreshMynaServerAddress());
+  });
 }

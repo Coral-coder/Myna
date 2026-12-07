@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:omi/backend/http/api/action_items.dart';
 import 'package:omi/backend/http/api/task_suggestions.dart';
-import 'package:omi/env/env.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -15,10 +14,9 @@ export 'package:omi/backend/http/api/action_items.dart' show ActionItemsApi;
 /// shipped app always takes the typed list path. Tests may pass [send]
 /// (loopback fixture); they must not skip [ActionItemsApi].
 ActionItemsProvider createProductionActionItemsProvider({ApiSend? send}) {
-  final baseUrl = Env.apiBaseUrl ?? 'http://127.0.0.1:8000/';
   return ActionItemsProvider(
-    actionItemsApi: ActionItemsApi(baseUrl: baseUrl, send: send),
-    taskSuggestionsApi: TaskSuggestionsApi(baseUrl: baseUrl, send: send),
+    actionItemsApi: ActionItemsApi(send: send),
+    taskSuggestionsApi: TaskSuggestionsApi(send: send),
   );
 }
 

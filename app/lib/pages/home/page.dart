@@ -25,6 +25,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
+import 'package:omi/myna/myna_server_status_button.dart';
 import 'package:upgrader/upgrader.dart';
 
 import 'package:omi/pages/activity/activity_bell_button.dart';
@@ -1215,10 +1216,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           // The pill gives way first, so the four trailing targets fit narrow screens and large text.
-          const Flexible(
-            child: Padding(
-              padding: EdgeInsets.only(left: (kMinTapTarget - kHeaderCircleDiameter) / 2),
-              child: BatteryInfoWidget(),
+          Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Flexible(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: (kMinTapTarget - kHeaderCircleDiameter) / 2),
+                    child: BatteryInfoWidget(),
+                  ),
+                ),
+                // Whether the Myna Server answers, always in view; a tap says why not.
+                MynaServerStatusButton(fillColor: fill),
+              ],
             ),
           ),
           _trailing(glass, [

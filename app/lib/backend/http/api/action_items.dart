@@ -194,11 +194,17 @@ ApiResult<ActionItemsResponse> decodeActionItemsEnvelope(String body, {void Func
 /// Typed action-items list. Legacy [getActionItems]/[tryGetActionItems] stay for
 /// unmigrated callers; a 503 is distinct here instead of an empty task list.
 class ActionItemsApi {
-  ActionItemsApi({required String baseUrl, ApiSend? send})
-      : _baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/',
+  /// With no [baseUrl], every call reads the current Myna Server address, so
+  /// a change of address (LAN to Tailscale) reaches calls already in flight.
+  ActionItemsApi({String? baseUrl, ApiSend? send})
+      : _fixedBaseUrl = baseUrl,
         _send = send;
 
-  final String _baseUrl;
+  final String? _fixedBaseUrl;
+  String get _baseUrl {
+    final url = _fixedBaseUrl ?? Env.apiBaseUrl ?? 'http://127.0.0.1:8000/';
+    return url.endsWith('/') ? url : '$url/';
+  }
   final ApiSend? _send;
 
   /// Resolve a task independently of the visible, filtered task page.

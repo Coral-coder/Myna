@@ -626,9 +626,7 @@ class SiriIntegration extends SiriEventsApi {
         ApiResult<ActionItemsResponse> result;
         try {
           result = await (_testTaskPageFetcher?.call(limit: limit, offset: page * limit, completed: completed) ??
-                  ActionItemsApi(
-                    baseUrl: Env.apiBaseUrl ?? '',
-                  ).list(limit: limit, offset: page * limit, completed: completed))
+                  ActionItemsApi().list(limit: limit, offset: page * limit, completed: completed))
               .timeout(const Duration(seconds: 10));
         } catch (error) {
           Logger.debug('Siri task traversal failed: $error');
@@ -667,7 +665,7 @@ class SiriIntegration extends SiriEventsApi {
       try {
         Future<ApiResult<List<ServerConversation>>> fetch() =>
             _testConversationPageFetcher?.call(limit: limit, offset: page * limit, startDate: cutoff) ??
-            ConversationApi(baseUrl: Env.apiBaseUrl ?? '').list(
+            ConversationApi().list(
               limit: limit,
               offset: page * limit,
               statuses: const [ConversationStatus.completed],

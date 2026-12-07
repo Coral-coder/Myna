@@ -800,11 +800,17 @@ String conversationCollectionUrl(
 /// Typed conversation list/detail. Legacy [getConversations]/[getConversationById]
 /// stay for unmigrated callers; 403/503/missing are distinct here instead of null.
 class ConversationApi {
-  ConversationApi({required String baseUrl, ApiSend? send})
-      : _baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/',
+  /// With no [baseUrl], every call reads the current Myna Server address, so
+  /// a change of address (LAN to Tailscale) reaches calls already in flight.
+  ConversationApi({String? baseUrl, ApiSend? send})
+      : _fixedBaseUrl = baseUrl,
         _send = send;
 
-  final String _baseUrl;
+  final String? _fixedBaseUrl;
+  String get _baseUrl {
+    final url = _fixedBaseUrl ?? Env.apiBaseUrl ?? 'http://127.0.0.1:8000/';
+    return url.endsWith('/') ? url : '$url/';
+  }
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({

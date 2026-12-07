@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:omi/myna/myna_pairing.dart';
+import 'package:omi/myna/myna_server_status.dart';
 
 /// Tailscale inside Myna (native side: MynaTailnetBridge in AppDelegate.swift).
 ///
@@ -61,6 +62,7 @@ class MynaTailnet {
           if (entry.key is String && entry.value is int) entry.key as String: entry.value as int,
       };
     }
+    MynaServerStatus.instance.tailnetChanged();
     if (!wasConnected && isConnected) onConnected?.call();
   }
 

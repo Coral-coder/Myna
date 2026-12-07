@@ -651,6 +651,16 @@ class SharedPreferencesUtil {
     await _saveBtDevices(remaining);
   }
 
+  /// Adds [value] to the saved devices without making it the active one.
+  Future<void> btDeviceRemember(BtDevice value) async {
+    if (value.id.isEmpty) return;
+    await _saveBtDevices(_upsertBtDevice(value));
+  }
+
+  bool get mynaLegacyBeeImported => getBool('mynaLegacyBeeImported');
+
+  set mynaLegacyBeeImported(bool value) => saveBool('mynaLegacyBeeImported', value);
+
   Future<void> _saveBtDevices(List<BtDevice> devices) =>
       saveStringList('btDevices', devices.map((device) => jsonEncode(device.toJson())).toList());
 

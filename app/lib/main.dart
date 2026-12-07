@@ -6,6 +6,7 @@
 // (on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
 import 'package:omi/myna/myna_first_launch.dart';
+import 'package:omi/myna/myna_legacy_devices.dart';
 import 'package:omi/myna/myna_startup_watchdog.dart';
 import 'package:omi/myna/myna_server_link.dart';
 import 'package:omi/myna/myna_session.dart';
@@ -239,6 +240,11 @@ Future _init() async {
   );
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  // The Bee the Swift Myna app paired shows in Settings and reconnects with no new pairing.
+  await PhysicalQualification.startupStage(
+    'myna_legacy_devices',
+    () => MynaLegacyDevices.importAtLaunch().timeout(const Duration(seconds: 5), onTimeout: () {}),
+  );
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
