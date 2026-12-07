@@ -661,6 +661,10 @@ class SharedPreferencesUtil {
 
   set mynaLegacyBeeImported(bool value) => saveBool('mynaLegacyBeeImported', value);
 
+  bool get mynaTranscriptionDefaulted => getBool('mynaTranscriptionDefaulted');
+
+  set mynaTranscriptionDefaulted(bool value) => saveBool('mynaTranscriptionDefaulted', value);
+
   Future<void> _saveBtDevices(List<BtDevice> devices) =>
       saveStringList('btDevices', devices.map((device) => jsonEncode(device.toJson())).toList());
 

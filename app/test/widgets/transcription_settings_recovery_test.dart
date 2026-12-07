@@ -153,7 +153,8 @@ void main() {
     await expectDataPreserved();
   });
 
-  for (final mode in [TranscriptionMode.omi, TranscriptionMode.omiParakeet]) {
+  // Myna has no Omi Parakeet row: its engine lives on Omi's servers.
+  for (final mode in [TranscriptionMode.omi]) {
     testWidgets('cleared inactive Deepgram key cannot override $mode', (tester) async {
       await open(
           tester,
