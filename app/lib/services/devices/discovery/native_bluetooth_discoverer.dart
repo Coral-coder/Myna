@@ -125,8 +125,10 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
     return _isBee(p) || _isPlaud(p) || _isFieldy(p) || _isFriendPendant(p) || _isLimitless(p) || _isOmi(p);
   }
 
+  // The Bee advertises the 16-bit service D5C4 and often no name at all, so
+  // the name alone missed it (the old Myna app found it by service).
   static bool _isBee(BlePeripheral p) {
-    return p.name.toLowerCase().contains('bee');
+    return p.name.toLowerCase().contains('bee') || _hasService(p, 'd5c4') || _hasService(p, beeServiceUuid);
   }
 
   static bool _isPlaud(BlePeripheral p) {

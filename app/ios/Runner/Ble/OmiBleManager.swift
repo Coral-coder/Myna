@@ -125,7 +125,7 @@ final class OmiBleManager: NSObject {
     private var savedScanTasks: [String: DispatchWorkItem] = [:]
     private var pausedSavedScanTargets: Set<String> = []
     // Cache misses scan for five seconds per minute; known targets keep an OS connect.
-    private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
+    private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
     private var savedRetryAttempts: [String: Int] = [:]
     private var savedRetryTasks: [String: DispatchWorkItem] = [:]
     // Terminal setup failures must cool down across transport release, scans and foreground re-entry.

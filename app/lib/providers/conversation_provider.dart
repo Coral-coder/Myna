@@ -295,7 +295,7 @@ class ConversationProvider extends ChangeNotifier {
     ConversationCacheLoader? conversationCacheLoader,
     MergeConversationFetcher? mergeConversationFetcher,
   })  : _mergeConversationFetcher = mergeConversationFetcher ??
-            (conversationApi?.byId ?? (id) => ConversationApi(baseUrl: Env.apiBaseUrl!).byId(id)),
+            (conversationApi?.byId ?? (id) => ConversationApi().byId(id)),
         _conversationListFetcher = conversationListFetcher,
         _conversationLifecycleFetcher = conversationLifecycleFetcher ??
             (conversationApi == null

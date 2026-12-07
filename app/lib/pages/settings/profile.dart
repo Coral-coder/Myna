@@ -5,8 +5,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/myna/myna_pairing.dart';
-import 'package:omi/myna/myna_server_link.dart';
-import 'package:omi/myna/myna_tailnet.dart';
+import 'package:omi/myna/myna_server_status.dart';
+import 'package:omi/myna/myna_server_status_button.dart';
 import 'package:omi/pages/settings/change_name_widget.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
@@ -29,7 +29,6 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   final _prefs = SharedPreferencesUtil();
-  bool _checking = false;
 
   Future<void> _open(SettingsDestination destination) async {
     await openSettingsDestination(context, destination);
@@ -40,13 +39,6 @@ class _ProfilePageState extends State<ProfilePage> {
     PlatformManager.instance.analytics.pageOpened('Profile Change Name');
     await showDialog(context: context, builder: (_) => const ChangeNameWidget());
     if (mounted) setState(() {});
-  }
-
-  Future<void> _checkServer() async {
-    if (_checking) return;
-    setState(() => _checking = true);
-    await refreshMynaServerAddress();
-    if (mounted) setState(() => _checking = false);
   }
 
   @override
@@ -85,25 +77,44 @@ class _ProfilePageState extends State<ProfilePage> {
           OmiSettingsGroup(
             header: 'Myna Server',
             children: [
-              OmiSettingsRow(
-                key: const ValueKey('settings_row_myna_server'),
-                leading: const FaIcon(FontAwesomeIcons.server),
-                title: _checking ? 'Checking' : 'Connected at',
-                value: address == null ? l10n.notSet : address.authority,
-                showChevron: false,
-                onTap: _checkServer,
+              ListenableBuilder(
+                listenable: MynaServerStatus.instance,
+                builder: (context, _) {
+                  final status = MynaServerStatus.instance;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OmiSettingsRow(
+                        key: const ValueKey('settings_row_myna_server'),
+                        leading: const FaIcon(FontAwesomeIcons.server),
+                        title: switch (status.link) {
+                          MynaServerLink.connected => 'Connected',
+                          MynaServerLink.checking => 'Checking',
+                          MynaServerLink.unreachable => 'Not reachable',
+                          MynaServerLink.notPaired => 'Not paired',
+                        },
+                        value: status.isConnected
+                            ? status.address!.authority
+                            : (address == null ? l10n.notSet : address.authority),
+                        onTap: () => showMynaServerStatusSheet(context),
+                      ),
+                      if (status.tailscaleNeedsSignIn) ...[
+                        Divider(height: 1, thickness: 1, color: OmiColors.border),
+                        OmiSettingsRow(
+                          key: const ValueKey('settings_row_myna_tailscale'),
+                          leading: const FaIcon(FontAwesomeIcons.lock),
+                          title: 'Away from home',
+                          value: 'Sign in to Tailscale',
+                          onTap: () => launchUrl(
+                            Uri.parse(status.tailscaleSignInUrl!),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
               ),
-              if (MynaTailnet.instance.needsSignIn)
-                OmiSettingsRow(
-                  key: const ValueKey('settings_row_myna_tailscale'),
-                  leading: const FaIcon(FontAwesomeIcons.lock),
-                  title: 'Away from home',
-                  value: 'Sign in to Tailscale',
-                  onTap: () => launchUrl(
-                    Uri.parse(MynaTailnet.instance.signInUrl!),
-                    mode: LaunchMode.externalApplication,
-                  ),
-                ),
             ],
           ),
           const SizedBox(height: OmiSpacing.xl),

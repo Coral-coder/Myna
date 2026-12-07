@@ -1624,6 +1624,11 @@ enum MynaBeeKeychain {
           result(nil)
         case "listBeeAccounts":
           result(beeAccounts())
+        case "legacyBeePeripheral":
+          // The bracelet the Swift Myna app paired: CoreBluetooth's identifier,
+          // which stays valid for this app because the bundle id is the same.
+          let saved = UserDefaults.standard.string(forKey: "myna.bee.peripheralID")
+          result(saved.flatMap { UUID(uuidString: $0)?.uuidString })
         default:
           result(FlutterMethodNotImplemented)
         }

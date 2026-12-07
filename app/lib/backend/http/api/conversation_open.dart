@@ -4,7 +4,6 @@
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/env/env.dart';
 
 /// What reading a conversation for a link or citation ended in. Only [ConversationOpenFound] opens
 /// a page; each other answer has its own message: an offline read is never "deleted".
@@ -35,7 +34,7 @@ final class ConversationOpenUnreachable extends ConversationOpen {
 /// Reads through the typed boundary (`ConversationApi.byId`) and keeps its classification: 404 is
 /// gone, 402 is locked, and every other failure (transport, server, decode, auth) is unreachable.
 Future<ConversationOpen> openConversationById(String conversationId) async {
-  final result = await ConversationApi(baseUrl: Env.apiBaseUrl ?? '').byId(conversationId);
+  final result = await ConversationApi().byId(conversationId);
   return conversationOpenFrom(result);
 }
 

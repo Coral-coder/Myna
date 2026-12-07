@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:omi/backend/http/api/conversations.dart';
-import 'package:omi/env/env.dart';
 import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/ui/omi_tokens.dart';
@@ -18,9 +17,8 @@ ConversationProvider createProductionConversationProvider({
   ApiSend? send,
   bool Function()? isSignedIn,
 }) {
-  final baseUrl = Env.apiBaseUrl ?? 'http://127.0.0.1:8000/';
   return ConversationProvider(
-    conversationApi: ConversationApi(baseUrl: baseUrl, send: send),
+    conversationApi: ConversationApi(send: send),
     isSignedIn: isSignedIn,
   );
 }

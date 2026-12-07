@@ -50,6 +50,7 @@ String describeStartupStage(String? stage) => switch (stage) {
       'myna_server' => 'finding your Myna Server',
       'notification_service' => 'setting up notifications',
       'shared_preferences' => 'reading saved settings',
+      'myna_legacy_devices' => 'bringing back your Bee',
       'platform_services' => 'reading phone details',
       'service_manager_init' => 'checking the network',
       'resolve_auth' => 'reading your pairing',
