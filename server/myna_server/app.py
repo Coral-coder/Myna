@@ -1568,6 +1568,7 @@ def create_app(
         note=note,
         stats=stats,
         tracker=tracker,
+        generate=writer.generate,
     )
 
     # -- the dashboard: what the models are doing and how the computer is doing -----------
