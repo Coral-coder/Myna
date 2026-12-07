@@ -73,12 +73,21 @@ void main() {
     final tailnet = Uri.parse('http://100.101.2.3/');
 
     test('returns whichever address answers', () async {
-      expect(await findAnsweringAddress([home, tailnet], probe: (a) async => a == tailnet), tailnet);
+      expect(await findAnsweringAddress([home, tailnet], token: 't', probe: (a, _) async => a == tailnet), tailnet);
+    });
+
+    test('asks each address with the pairing token', () async {
+      final seen = <String>[];
+      await findAnsweringAddress([home, tailnet], token: 'secret', probe: (a, t) async {
+        seen.add(t);
+        return false;
+      });
+      expect(seen, ['secret', 'secret']);
     });
 
     test('returns null when none answers or a probe throws', () async {
-      expect(await findAnsweringAddress([home, tailnet], probe: (a) async => throw StateError('down')), isNull);
-      expect(await findAnsweringAddress(const [], probe: (a) async => true), isNull);
+      expect(await findAnsweringAddress([home, tailnet], token: 't', probe: (a, _) async => throw StateError('down')), isNull);
+      expect(await findAnsweringAddress(const [], token: 't', probe: (a, _) async => true), isNull);
     });
   });
 
@@ -87,7 +96,7 @@ void main() {
     final store = _MemoryStore();
     server.store = store;
     final pairing = MynaPairing.fromStored(urls: const ['http://192.168.1.20:8789', 'http://100.101.2.3'], token: token)!;
-    server.probe = (a) async => a.host == '100.101.2.3';
+    server.probe = (a, t) async => a.host == '100.101.2.3' && t == token;
     addTearDown(() => server.resetForTesting());
 
     await server.pair(pairing);

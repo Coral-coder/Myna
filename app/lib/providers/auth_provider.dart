@@ -135,7 +135,7 @@ class AuthenticationProvider extends BaseProvider {
     if (loading) return false;
     setLoading(true);
     try {
-      final answering = await findAnsweringAddress(pairing.addresses, probe: MynaServer.instance.probe);
+      final answering = await findAnsweringAddress(pairing.addresses, token: pairing.token, probe: MynaServer.instance.probe);
       if (answering == null) {
         pairingError = "Your Myna Server didn't answer. Check that it's on, and that this phone can reach it.";
         return false;

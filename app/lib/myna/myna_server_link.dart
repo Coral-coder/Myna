@@ -11,10 +11,17 @@ void useMynaServerAddress(Uri address) {
   if (Env.apiBaseUrl != value) Env.overrideApiBaseUrl(value);
 }
 
+/// The address to use before any address has answered: the private-network
+/// (Tailscale) one when there is one, since it works at home and away, else
+/// the first.
+Uri preferredMynaServerAddress(MynaPairing pairing) =>
+    pairing.addresses.firstWhere((a) => MynaPairing.isTailnetHost(a.host), orElse: () => pairing.addresses.first);
+
 /// Start-up: reads the saved pairing (the one the Swift Myna app made, if
-/// any), points the app at its first address, then asks every address with
-/// /health and switches to the one that answers. Waits at most [wait] for
-/// that answer so a server that's off doesn't hold up the app. Returns
+/// any), starts Tailscale and its local forwarders, points the app at the
+/// Tailscale address, then asks every address with /health and switches to
+/// the one that answers (the home network's, at home). Waits at most [wait]
+/// for that answer so a server that's off doesn't hold up the app. Returns
 /// whether the phone is paired.
 Future<bool> restoreMynaServer({Duration wait = const Duration(seconds: 4)}) async {
   final server = MynaServer.instance;
@@ -26,9 +33,20 @@ Future<bool> restoreMynaServer({Duration wait = const Duration(seconds: 4)}) asy
   // Once Tailscale connects (it can take a few seconds after launch), ask
   // the addresses again so the app can reach home from anywhere.
   MynaTailnet.instance.onConnected = () => unawaited(refreshMynaServerAddress());
-  useMynaServerAddress(pairing.addresses.first);
-  final check = refreshMynaServerAddress();
-  await Future.any<void>([check, Future<void>.delayed(wait)]);
+  final preferred = preferredMynaServerAddress(pairing);
+  useMynaServerAddress(preferred);
+  Future<void> check() async {
+    // The forwarders exist as soon as Tailscale has started, before it has
+    // connected: point at the local forwarder right away so no request goes
+    // to a 100.x address the phone can't reach by itself.
+    if (pairing.hasPrivateNetworkAddress) {
+      await MynaTailnet.instance.ensure(pairing);
+      if (identical(server.pairing, pairing)) useMynaServerAddress(server.answeredAddress ?? preferred);
+    }
+    await refreshMynaServerAddress();
+  }
+
+  await Future.any<void>([check(), Future<void>.delayed(wait)]);
   return true;
 }
 
@@ -36,6 +54,14 @@ Future<bool> restoreMynaServer({Duration wait = const Duration(seconds: 4)}) asy
 /// away, say) and uses the one that answers.
 Future<void> refreshMynaServerAddress() async {
   MynaTailnet.instance.onConnected ??= () => unawaited(refreshMynaServerAddress());
-  final found = await MynaServer.instance.checkAddresses();
-  if (found != null) useMynaServerAddress(found);
+  final server = MynaServer.instance;
+  final found = await server.checkAddresses();
+  if (found != null) {
+    useMynaServerAddress(found);
+    return;
+  }
+  // Nothing answered yet: keep the Tailscale forwarder in use (it carries
+  // requests once Tailscale connects), never a raw 100.x address.
+  final pairing = server.pairing;
+  if (pairing != null) useMynaServerAddress(server.answeredAddress ?? preferredMynaServerAddress(pairing));
 }

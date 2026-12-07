@@ -141,12 +141,17 @@ class NativeMynaPairingStore implements MynaPairingStore {
 }
 
 /// Asks one address whether the server is there. True on a 2xx from /health.
-typedef MynaHealthProbe = Future<bool> Function(Uri address);
+/// The server answers /health only to a paired phone, so the probe carries the
+/// pairing [token] (as the Swift Myna app's HomeServer.probe did). Without it
+/// every address answered 401 and none was ever used.
+typedef MynaHealthProbe = Future<bool> Function(Uri address, String token);
 
-Future<bool> defaultMynaHealthProbe(Uri address) async {
+Future<bool> defaultMynaHealthProbe(Uri address, String token) async {
   final client = http.Client();
   try {
-    final response = await client.get(address.resolve('health')).timeout(const Duration(seconds: 6));
+    final response = await client
+        .get(address.resolve('health'), headers: {'Authorization': 'Bearer $token'})
+        .timeout(const Duration(seconds: 4));
     return response.statusCode >= 200 && response.statusCode < 300;
   } on Object {
     return false;
@@ -158,12 +163,13 @@ Future<bool> defaultMynaHealthProbe(Uri address) async {
 /// Asks every address at once and returns the first that answers, as
 /// HomeServer.check does: the home network at home, the private network
 /// elsewhere. Null when none answers.
-Future<Uri?> findAnsweringAddress(List<Uri> addresses, {MynaHealthProbe probe = defaultMynaHealthProbe}) async {
+Future<Uri?> findAnsweringAddress(List<Uri> addresses,
+    {required String token, MynaHealthProbe probe = defaultMynaHealthProbe}) async {
   if (addresses.isEmpty) return null;
   final found = Completer<Uri?>();
   var pending = addresses.length;
   for (final address in addresses) {
-    unawaited(probe(address).then((ok) => ok, onError: (_) => false).then((ok) {
+    unawaited(probe(address, token).then((ok) => ok, onError: (_) => false).then((ok) {
       if (found.isCompleted) return;
       if (ok) {
         found.complete(address);
@@ -197,6 +203,9 @@ class MynaServer {
   /// The address that answered last, or the first one before any check.
   Uri? get activeAddress => _activeAddress ?? _pairing?.addresses.firstOrNull;
 
+  /// The address that answered last, or null before any has.
+  Uri? get answeredAddress => _activeAddress;
+
   /// Fires with the new pairing (null after signing out).
   Stream<MynaPairing?> get changes => _changes.stream;
 
@@ -225,7 +234,7 @@ class MynaServer {
     if (current.hasPrivateNetworkAddress) await MynaTailnet.instance.ensure(current);
     // A private-network address is asked through its local Tailscale forwarder.
     final byProbe = {for (final a in current.addresses) MynaTailnet.instance.effective(a): a};
-    final answered = await findAnsweringAddress(byProbe.keys.toList(), probe: probe);
+    final answered = await findAnsweringAddress(byProbe.keys.toList(), token: current.token, probe: probe);
     final found = answered == null ? null : byProbe[answered];
     if (found != null && identical(current, _pairing)) _activeAddress = found;
     return found;

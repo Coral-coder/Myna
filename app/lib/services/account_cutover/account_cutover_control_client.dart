@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/myna/myna_pairing.dart';
 import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -55,6 +56,12 @@ class AccountCutoverControlClient {
   }
 
   Future<AccountCutoverFetchResult> _defaultFetch() async {
+    // Myna: the Myna Server has one account and no account migrations, and
+    // answers no cutover route. Asking it held launch (and every return to
+    // the app) for up to a minute when the server was slow to reach.
+    if (MynaServer.instance.isPaired) {
+      return AccountCutoverFetchResult.success(AccountCutoverControl.legacyDefault());
+    }
     final base = Env.apiBaseUrl;
     if (base == null || base.isEmpty) {
       return const AccountCutoverFetchResult.transportFailure();
