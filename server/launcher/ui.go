@@ -72,6 +72,20 @@ h1{font-weight:300;font-size:26px;margin:0 0 6px}p{color:#9b9d9e}a{color:#e9e9e6
 <h1>Getting ready…</h1><p>This part of Myna Server isn't running yet. After an update it reinstalls its components, which can take a few minutes. This page opens by itself when it is ready.</p>
 <p>Now: %s</p><p><code>%s</code></p><p><a href="/">Open Settings</a></p>`, html.EscapeString(snap.Setup), html.EscapeString(last))
 	}
+	// The dashboard (what the models are doing, system load) also comes from
+	// the worker. It shows no user data.
+	for _, path := range []string{"/ops", "/ops/"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+token)
+			database.ServeHTTP(w, r)
+		})
+	}
+	// Data: the one place the transcript, conversations, notes and the rest
+	// are shown, opened on purpose from the dashboard.
+	mux.HandleFunc("/data", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(dataMenu))
+	})
 	mux.HandleFunc("/browse", func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("Authorization", "Bearer "+token)
 		database.ServeHTTP(w, r)
@@ -112,7 +126,7 @@ code{word-break:break-all;font-size:12px}
 nav{display:flex;gap:16px;flex-wrap:wrap;border-bottom:1px solid #ffffff22;padding-bottom:10px;margin-bottom:22px}
 nav a{text-decoration:none;font:12px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:#9b9d9e}
 nav a.on{color:#e9e9e6;border-bottom:1px solid #e9e9e6}</style>
-<nav><a href="/browse?kind=utterance">Transcript</a><a href="/browse?kind=conversation">Conversations</a><a href="/browse?kind=note">Notes</a><a href="/browse?kind=memory">Memories</a><a href="/browse?kind=item">Lists</a><a href="/browse?kind=person">People</a><a href="/browse?kind=song">Music</a><a href="/browse?kind=daily">Days</a><a href="/browse/ask" style="margin-left:auto">Ask</a><a href="/browse/live">Live</a><a href="/browse/compare">Compare</a><a href="/browse/models">Models</a><a href="/browse/experiment">Experiment</a><a class="on" href="/">Settings</a><form method="post" action="/lock" style="margin:0"><button style="padding:2px 10px;font-size:11px">Lock</button></form></nav><div id="page">`)
+<nav><a href="/ops">Dashboard</a><a href="/data">Data</a><a href="/browse/models" style="margin-left:auto">Models</a><a class="on" href="/">Settings</a><form method="post" action="/lock" style="margin:0"><button style="padding:2px 10px;font-size:11px">Lock</button></form></nav><div id="page">`)
 		fmt.Fprintf(&b, `<h1>Settings</h1><div class="k">version %s</div>`, html.EscapeString(snap.Version))
 
 		row := func(label, value string) {

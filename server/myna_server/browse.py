@@ -68,7 +68,7 @@ def _when(seconds, fmt: str) -> str:
 
 
 def _frame(active: str, query: str, body: str, counts: dict[str, int]) -> str:
-    links = []
+    links = ['<a href="/ops">Dashboard</a>', '<a href="/data">Data</a>']
     for kind, title in TABS:
         on = ' class="on"' if kind == active else ""
         links.append(f'<a{on} href="/browse?kind={kind}">{title} {counts.get(kind, 0)}</a>')

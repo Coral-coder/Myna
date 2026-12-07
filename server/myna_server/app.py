@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .audio import AudioError, decode_wav, level, loudness, resample_to_16k
 from .config import Config
-from . import ask, blend, browse, catalog, conversations, daily, memory, reception, recall, tuner, web
+from . import ask, blend, browse, catalog, conversations, daily, memory, ops, ops_page, reception, recall, tuner, web
 from .engines import Transcriber, Writer, by_speaker, fit_label
 from .store import KINDS, Store
 
@@ -82,6 +82,15 @@ def create_app(
     store = store or Store(":memory:")
     roles = {"llm": writer, "helper": helper, "summary": summarizer, "checker": checker, "embedder": embedder}
 
+    # Every model call is timed for the dashboard (kind, model and duration only).
+    tracker = ops.Tracker()
+    tracker.wrap(transcriber, "transcribe", "transcribe", "Speech to text")
+    tracker.wrap(writer, "generate", "generate", "Writer model")
+    tracker.wrap(helper, "generate", "generate", "Helper model")
+    tracker.wrap(summarizer, "generate", "generate", "Summary model")
+    tracker.wrap(checker, "generate", "generate", "Checker model")
+    tracker.wrap(embedder, "embed", "embed", "Embedding model")
+
     def chosen(model) -> bool:
         return model is not None and getattr(model, "chosen", True)
 
@@ -127,6 +136,7 @@ def create_app(
             key = f"{model}@{device or 'auto'}"
             if key not in engines_made:
                 engines_made[key] = partner_for(model, device) if device else partner_for(model)
+                tracker.wrap(engines_made[key], "transcribe", "transcribe", "Speech to text (second recognizer)")
             out.append(engines_made[key])
         partner["engine"] = out[0] if out else None
         partner["model"] = ", ".join(engine.name for engine in out)
@@ -255,6 +265,7 @@ def create_app(
 
         def __enter__(self):
             busy[self.id] = [self.what, time.time()]
+            self.job = tracker.start("background", self.what)
             return self
 
         def step(self, what: str) -> None:
@@ -263,6 +274,10 @@ def create_app(
 
         def __exit__(self, *exc) -> None:
             busy.pop(self.id, None)
+            job = getattr(self, "job", None)
+            if job is not None:
+                self.job = None
+                tracker.finish(job, not exc or exc[0] is None)
 
     app.state.doing = doing
 
@@ -373,13 +388,16 @@ def create_app(
                                 "voice": prints[speaker] if speaker is not None else []})
             return " ".join(piece["text"] for piece in out), out
 
+        tracker.queued(1)
         try:
             await _asyncio.wait_for(clip_slots.acquire(), timeout=45)
         except _asyncio.TimeoutError:
+            tracker.queued(-1)
             # Too much at once: refuse rather than queue forever; the phone
             # keeps the audio and sends it again.
             raise HTTPException(status_code=503, detail="The server is busy; send this clip again shortly.",
                                 headers={"Retry-After": "30"})
+        tracker.queued(-1)
         live_inflight["count"] += 1
         job = doing(f"Live clip ({seconds:.0f} s of audio)")
         job.__enter__()
@@ -442,6 +460,7 @@ def create_app(
         await websocket.accept()
         stream = omi.OmiStream()
         elapsed = {"s": 0.0}
+        live = tracker.stream_open("omi-stt", "pcm16")
 
         async def send_utterance(utt) -> None:
             text = (await run_in_threadpool(hear, level(utt))).strip()
@@ -474,7 +493,9 @@ def create_app(
                     break
                 data = message.get("bytes")
                 if data:
-                    for utt in stream.feed(omi.pcm16_to_float(data)):
+                    pcm = omi.pcm16_to_float(data)
+                    tracker.stream_audio(live, len(pcm) / omi.RATE)
+                    for utt in stream.feed(pcm):
                         await send_utterance(utt)
                     continue
                 text = message.get("text")
@@ -492,6 +513,7 @@ def create_app(
         except Exception as error:
             note("transcribe", "omi", 0.0, f"Omi stream error: {error}", failed=True)
         finally:
+            tracker.stream_close(live)
             heartbeat.cancel()
             try:
                 await websocket.close()
@@ -1059,9 +1081,11 @@ def create_app(
             # user has turned it on in settings.
             shell = recall.run_shell if config.shell_enabled else None
             mcp = mcp_hub() if config.mcp_servers else None
-            result = await run_in_threadpool(
-                ask.answer, store, writer.generate, lookup, payload.question, payload.history, embed, shell, mcp
-            )
+            def answering():
+                with tracker.job("answer", "Answering a question", writer.name):
+                    return ask.answer(store, writer.generate, lookup, payload.question, payload.history, embed, shell, mcp)
+
+            result = await run_in_threadpool(answering)
         except Exception as error:
             note("generate", writer.name, time.perf_counter() - began, str(error), failed=True)
             raise HTTPException(status_code=500, detail=f"Couldn't answer: {error}") from error
@@ -1522,7 +1546,8 @@ def create_app(
         shell = recall.run_shell if config.shell_enabled else None
         mcp = mcp_hub() if config.mcp_servers else None
         try:
-            result = ask.answer(store, writer.generate, lookup, question, history, embed, shell, mcp)
+            with tracker.job("answer", "Answering a question from the Omi app", writer.name):
+                result = ask.answer(store, writer.generate, lookup, question, history, embed, shell, mcp)
         except Exception as error:
             note("generate", writer.name, time.perf_counter() - began, str(error), failed=True)
             raise
@@ -1542,6 +1567,39 @@ def create_app(
         engine_name=lambda: transcriber.name,
         note=note,
         stats=stats,
+        tracker=tracker,
     )
+
+    # -- the dashboard: what the models are doing and how the computer is doing -----------
+    # No user data here: model names, job kinds and durations, and system load only.
+
+    app.state.tracker = tracker
+
+    @app.get("/ops", response_class=HTMLResponse)
+    def ops_dashboard(_: None = Depends(paired)) -> str:
+        return ops_page.DASHBOARD
+
+    @app.get("/ops/stats.json")
+    def ops_stats(_: None = Depends(paired)) -> dict:
+        from .config import data_dir
+
+        engines = engines_state()
+        models = {key: engines.get(key, "") for key in (
+            "transcriber", "transcriber_status", "writer", "writer_status", "helper", "helper_status",
+            "summary", "summary_status", "source")}
+        models["partner"] = engines["blend"]["partner"]
+        models["partner_status"] = engines["blend"]["partner_status"]
+        models["memory"] = engines["memory"]
+        try:
+            folder = data_dir()
+        except Exception:
+            folder = None
+        return {
+            "version": __version__,
+            "uptime_seconds": round(time.time() - started, 1),
+            "jobs": tracker.snapshot(),
+            "models": models,
+            "system": ops.system_stats(folder),
+        }
 
     return app

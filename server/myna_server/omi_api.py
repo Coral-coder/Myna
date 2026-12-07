@@ -248,6 +248,7 @@ def register(
     note: Callable[..., None],
     stats: dict,
     language: Callable[[], str] = lambda: "en",
+    tracker=None,
 ) -> None:
     """Add the Omi app's routes to the server."""
 
@@ -549,6 +550,7 @@ def register(
             return
         await websocket.accept()
         opened = time.time()
+        live = tracker.stream_open("omi-app", codec) if tracker is not None else None
         stream = omi_stt.OmiStream()
         elapsed = {"s": 0.0}
         announced = {row["id"] for row in store.browse("conversation", limit=20)}
@@ -602,6 +604,8 @@ def register(
                         pcm = decoder.decode(data)
                     except Exception:
                         continue  # one bad frame never ends the session
+                    if live is not None:
+                        tracker.stream_audio(live, len(pcm) / omi_stt.RATE)
                     for utt in stream.feed(pcm):
                         await send_utterance(utt)
                     continue
@@ -620,6 +624,8 @@ def register(
         except Exception as error:
             note("transcribe", "omi app", 0.0, f"Omi app stream error: {error}", failed=True)
         finally:
+            if live is not None:
+                tracker.stream_close(live)
             watcher.cancel()
             # Whatever was said last is still saved, even if the app hung up.
             try:
