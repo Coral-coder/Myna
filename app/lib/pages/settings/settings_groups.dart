@@ -12,6 +12,7 @@ import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/pages/settings/data_export.dart';
+import 'package:omi/pages/settings/my_devices_page.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -22,6 +23,7 @@ import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
 /// The Settings group pages. The Settings sheet shows Account, the five groups here, Integrations
@@ -128,6 +130,17 @@ class _DeviceGroupPageState extends State<DeviceGroupPage> with _GroupRows {
       children: [
         OmiSettingsGroup(
           children: [
+            // Every remembered wearable (Omi, Bee), which one is in use, and switching between them.
+            OmiSettingsRow(
+              key: const ValueKey('settings_row_my_devices'),
+              leading: const FaIcon(FontAwesomeIcons.rightLeft),
+              title: 'My Devices',
+              value: '${SharedPreferencesUtil().btDevices.length}',
+              onTap: () async {
+                await routeToPage(context, const MyDevicesPage());
+                if (mounted) setState(() {});
+              },
+            ),
             if (deviceConnected || rememberedDevice)
               row(SettingsDestination.device, icon: FontAwesomeIcons.bluetooth, title: l10n.deviceSettings),
             row(SettingsDestination.offlineSync, icon: FontAwesomeIcons.solidCloud, title: l10n.offlineSync),
