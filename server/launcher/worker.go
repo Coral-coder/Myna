@@ -24,7 +24,6 @@ const (
 	uvVersion = "0.13.9"
 	// sha256 of uv-x86_64-pc-windows-msvc.zip for uvVersion.
 	uvWindowsSHA256 = "edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb"
-	workerPort      = "8787"
 	pythonVersion   = "3.12"
 )
 
@@ -181,7 +180,19 @@ func superviseWorker(ctx context.Context, st *status, payload string) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		cmd := exec.CommandContext(ctx, venvPython(), "-m", "myna_server", "--host", "127.0.0.1", "--port", workerPort)
+		port, err := freeLocalPort()
+		if err != nil {
+			st.logf("Could not find a free port for the worker: %v", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		setWorkerPort(port)
+		st.logf("Worker using port %s on this computer only.", port)
+		cmd := exec.CommandContext(ctx, venvPython(), "-m", "myna_server", "--host", "127.0.0.1", "--port", port)
 		cmd.Dir = payload
 		cmd.Env = uvEnv()
 		hideWindow(cmd)

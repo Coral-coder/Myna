@@ -47,14 +47,14 @@ func runWindow() {
 	if view == nil {
 		// The Edge WebView2 runtime ships with Windows 11; if it is somehow
 		// missing, fall back to the default browser rather than show nothing.
-		openBrowser(statusURL)
+		openBrowser(statusURL() + "ops")
 		return
 	}
 	defer view.Destroy()
 	keepPlace(uintptr(view.Window()))
-	// Open on the home screen (the transcript); Status is the last tab. Until
-	// the worker is set up, this lands on Status by itself.
-	view.Navigate(statusURL + "browse")
+	// Open on the dashboard: what the models are doing and how the computer
+	// is holding up, with no user data. Data and Settings are a click away.
+	view.Navigate(statusURL() + "ops")
 
 	view.Run()
 }
