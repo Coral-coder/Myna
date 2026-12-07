@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/myna/myna_first_launch.dart';
 import 'package:omi/myna/myna_server_link.dart';
 import 'package:omi/myna/myna_session.dart';
 import 'package:omi/myna/server_setup.dart';
@@ -287,6 +288,8 @@ Future _init() async {
     () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
   );
   if (isAuth) {
+    // Paired with your Myna Server: skip Omi's first-run steps and open Home.
+    presetMynaFirstLaunch();
     OnboardingSyncRuntime.wake();
     PlatformManager.instance.analytics.identify(authMethod: 'myna_server', userCreatedAt: null);
     // Restore onboarding state from server if not already set locally

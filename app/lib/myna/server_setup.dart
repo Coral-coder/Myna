@@ -53,7 +53,7 @@ class _MynaPairingPageState extends State<MynaPairingPage> {
       _error = null;
     });
     final server = MynaServer.instance;
-    final answering = await findAnsweringAddress(pairing.addresses, probe: server.probe);
+    final answering = await findAnsweringAddress(pairing.addresses, token: pairing.token, probe: server.probe);
     if (!mounted) return;
     if (answering == null) {
       setState(() {
