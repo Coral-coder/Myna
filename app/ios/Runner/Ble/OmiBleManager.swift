@@ -456,6 +456,46 @@ final class OmiBleManager: NSObject {
                 self?.stopScan()
             }
         }
+        reportSystemConnectedPeripherals(serviceUuids: serviceUuids)
+    }
+
+    /// A device already linked to the phone (paired in Settings, or held by the Omi app) stops
+    /// advertising, so a scan never hears it. iOS still hands those links to any app that asks by
+    /// service, so list them alongside the scan results, tagged with the service they matched.
+    private func reportSystemConnectedPeripherals(serviceUuids: [String]) {
+        guard let central = centralManager, central.state == .poweredOn else { return }
+        let services = serviceUuids.isEmpty ? Self.reconnectServices : serviceUuids
+        var found: [String: (CBPeripheral, [String])] = [:]
+        for service in services {
+            let cbuuid = CBUUID(string: service)
+            for peripheral in central.retrieveConnectedPeripherals(withServices: [cbuuid]) {
+                let uuid = peripheralUuidString(peripheral)
+                var entry = found[uuid] ?? (peripheral, [])
+                entry.1.append(cbuuid.uuidString)
+                found[uuid] = entry
+            }
+        }
+        NSLog("[OmiBle] system-connected peripherals for scan: \(found.count)")
+        for (uuid, entry) in found {
+            let (peripheral, matched) = entry
+            peripheral.delegate = self
+            peripherals[uuid] = peripheral
+            let name = OmiBleDiscoveryNaming.discoveredName(advertisedLocalName: nil, cachedName: peripheral.name, advertisementData: [:])
+            let blePeripheral = BlePeripheral(
+                uuid: uuid,
+                name: name.isEmpty ? Self.fallbackName(forServices: matched) : name,
+                rssi: 0,
+                serviceUuids: matched
+            )
+            flutterApi?.onPeripheralDiscovered(peripheral: blePeripheral) { _ in }
+        }
+    }
+
+    static func fallbackName(forServices services: [String]) -> String {
+        let lower = services.map { $0.lowercased() }
+        if lower.contains("19b10000-e8f2-537e-4f6c-d104768a1214") { return "Omi" }
+        if lower.contains("d5c4") || lower.contains("03d5d5c4-a86c-11ee-9d89-8f2089a49e7e") { return "Bee" }
+        return "Bluetooth device"
     }
 
     /// Which of [ids] are near the phone now, with their RSSI: a peripheral the system already holds a

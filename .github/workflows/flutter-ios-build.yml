@@ -83,6 +83,7 @@ jobs:
           test/unit/myna_legacy_devices_test.dart
           test/unit/myna_server_status_test.dart
           test/unit/my_devices_page_test.dart
+          test/unit/native_bluetooth_discoverer_connected_test.dart
           test/services/devices/accessory_setup_test.dart
           test/unit/env_test.dart
 
