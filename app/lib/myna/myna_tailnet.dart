@@ -69,17 +69,25 @@ class MynaTailnet {
   void _watchUntilConnected() {
     if (_watch != null) return;
     var left = 60;
+    var asking = false;
     _watch = Timer.periodic(const Duration(seconds: 2), (timer) async {
       if (--left <= 0 || isConnected) {
         timer.cancel();
         _watch = null;
         return;
       }
+      // One question at a time: never pile up calls the native side hasn't answered.
+      if (asking) return;
+      asking = true;
       try {
-        _apply(await channel.invokeMethod<Object?>('status'));
+        _apply(await channel.invokeMethod<Object?>('status').timeout(const Duration(seconds: 10)));
+      } on TimeoutException {
+        // Still busy (Tailscale starting): ask again on a later tick.
       } on Object {
         timer.cancel();
         _watch = null;
+      } finally {
+        asking = false;
       }
     });
   }

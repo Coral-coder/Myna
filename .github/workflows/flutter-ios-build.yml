@@ -78,6 +78,8 @@ jobs:
           test/unit/myna_pairing_test.dart
           test/unit/device_switcher_test.dart
           test/unit/myna_tailnet_test.dart
+          test/unit/myna_startup_watchdog_test.dart
+          test/unit/myna_first_launch_test.dart
           test/unit/env_test.dart
 
       # Built for a real iPhone (no signing): the built-in Tailscale library

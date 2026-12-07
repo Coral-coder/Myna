@@ -465,7 +465,8 @@ class SharedPreferencesUtil {
     final result = Completer<T?>();
     _secureQueue = _secureQueue.then((_) async {
       try {
-        result.complete(await action());
+        // Bounded: a Keychain call that never answers must not hold start-up.
+        result.complete(await action().timeout(const Duration(seconds: 5)));
       } catch (e, stack) {
         Logger.debug('Secure storage $op failed: $e');
         Logger.debug('Stack: $stack');

@@ -6,6 +6,7 @@
 // (on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
 import 'package:omi/myna/myna_first_launch.dart';
+import 'package:omi/myna/myna_startup_watchdog.dart';
 import 'package:omi/myna/myna_server_link.dart';
 import 'package:omi/myna/myna_session.dart';
 import 'package:omi/myna/server_setup.dart';
@@ -185,7 +186,13 @@ Future _init() async {
   // Myna signs in by pairing with your Myna Server. Read the pairing (the old
   // Myna app's, on an iPhone that had it) and find the address that answers
   // before anything talks to the server.
-  if (!await restoreMynaServer()) throw const MynaServerPairingRequired();
+  // Bounded: Tailscale and the address check carry on in the background, and
+  // nothing here may keep Myna on its launch screen.
+  final paired = await PhysicalQualification.startupStage(
+    'myna_server',
+    () => restoreMynaServer(wait: const Duration(seconds: 2)).timeout(const Duration(seconds: 8)),
+  );
+  if (!paired) throw const MynaServerPairingRequired();
   await PhysicalQualification.startupStage('isolation', PhysicalQualification.install);
 
   FlutterForegroundTask.initCommunicationPort();
@@ -225,7 +232,11 @@ Future _init() async {
 
   await PhysicalQualification.startupStage('platform_services', PlatformManager.initializeServices);
   await PhysicalQualification.startupStage('notification_locale', NotificationChannelStrings.loadAppLocale);
-  await PhysicalQualification.startupStage('notification_service', NotificationService.instance.initialize);
+  // Notifications aren't needed to open the app: don't let a slow answer hold launch.
+  await PhysicalQualification.startupStage(
+    'notification_service',
+    () => NotificationService.instance.initialize().timeout(const Duration(seconds: 5), onTimeout: () {}),
+  );
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
@@ -350,6 +361,7 @@ Future _init() async {
 /// Runs start-up and shows the app, or the failure screen (whose Try Again calls this again).
 Future<void> _start({bool forceFull = false}) async {
   BootRecovery? recovery;
+  MynaStartupWatchdog.arm(stage: () => BootJournal.instance.currentStage);
   try {
     if (!PhysicalQualification.enabled) _startupErrorRouter.beginStartup();
     try {
@@ -374,6 +386,7 @@ Future<void> _start({bool forceFull = false}) async {
         } catch (_) {}
         await BootJournal.instance.record('safe_boot', 'completed');
         await BootJournal.instance.record('boot', 'completed');
+        MynaStartupWatchdog.disarm();
         runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
         return;
       }
@@ -387,6 +400,7 @@ Future<void> _start({bool forceFull = false}) async {
     if (error is MynaServerPairingRequired) {
       // Not a failure: the first launch pairs with your Myna Server, then starts again.
       if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'completed');
+      MynaStartupWatchdog.disarm();
       runApp(MynaPairingApp(onPaired: () => _start(forceFull: true)));
       return;
     }
@@ -420,11 +434,13 @@ Future<void> _start({bool forceFull = false}) async {
           } catch (_) {}
           await BootJournal.instance.record('safe_boot', 'completed');
           await BootJournal.instance.record('boot', 'completed');
+          MynaStartupWatchdog.disarm();
           runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
           return;
         }
         if (BootRecovery.safeModeActive) {
           await BootJournal.instance.record('safe_boot', 'failed', error: error);
+          MynaStartupWatchdog.disarm();
           runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
           return;
         }
@@ -432,6 +448,7 @@ Future<void> _start({bool forceFull = false}) async {
         await BootJournal.instance.record('safe_boot', 'failed', error: recoveryError);
       }
     }
+    MynaStartupWatchdog.disarm();
     runApp(StartupFailureApp(error: error, stack: stack, onRetry: () => _start(forceFull: true)));
     return;
   }
@@ -442,6 +459,7 @@ Future<void> _start({bool forceFull = false}) async {
     });
   }
   if (!PhysicalQualification.enabled) _startupErrorRouter.completeStartup();
+  MynaStartupWatchdog.disarm();
   runApp(const MyApp());
   unawaited(SiriIntegration.instance.deliverPendingRoute());
   if (PhysicalQualification.enabled) unawaited(PhysicalQualification.runtimeEvent('run_app_returned'));
