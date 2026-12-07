@@ -1186,6 +1186,37 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
   }
 
+  /// Add a Device with a device already saved: scan for others anyway, so a second wearable can be
+  /// added without disconnecting the first. The saved one keeps reconnecting on its own.
+  bool _addingDevice = false;
+
+  /// The periodic scan runs while nothing is saved, or while Add a Device looks for another one.
+  @visibleForTesting
+  static bool discoveryAllowed({required bool addingDevice, required bool paired, required bool connected}) =>
+      addingDevice || !(paired || connected);
+
+  void startAddDeviceScanning() {
+    if (_isDisposed) return;
+    _addingDevice = true;
+    _startDiscoveryScanning();
+  }
+
+  /// Makes [device] the active wearable before a first connect from Add a Device, letting the
+  /// previous one go as a switch does. Returns the device to fall back to if the connect fails.
+  Future<BtDevice?> prepareToAddDevice(BtDevice device) async {
+    final prefs = SharedPreferencesUtil();
+    final previous = prefs.btDevice;
+    if (previous.id.isEmpty || DeviceSwitchPolicy.sameId(previous.id, device.id)) return null;
+    await prefs.btDeviceSet(device);
+    markDisconnectIntentional(previous.id);
+    try {
+      await ServiceManager.instance().device.disconnectDevice(previous.id, userInitiated: true);
+    } catch (e) {
+      Logger.debug('add device: releasing ${previous.id} failed: $e');
+    }
+    return previous;
+  }
+
   void _startDiscoveryScanning() {
     if (_isDisposed) return;
     _discoveryTimer?.cancel();
@@ -1194,6 +1225,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   void stopDiscoveryScanning() {
+    _addingDevice = false;
     _discoveryTimer?.cancel();
     _discoveryTimer = null;
   }
@@ -1205,7 +1237,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   bool get hasActiveDiscoveryTimer => _discoveryTimer?.isActive ?? false;
 
   Future<void> _runDiscoveryScan() async {
-    if (SharedPreferencesUtil().btDevice.id.isNotEmpty || isConnected) {
+    if (!discoveryAllowed(
+        addingDevice: _addingDevice, paired: SharedPreferencesUtil().btDevice.id.isNotEmpty, connected: isConnected)) {
       _discoveryTimer?.cancel();
       return;
     }
