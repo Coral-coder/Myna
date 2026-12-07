@@ -1785,6 +1785,11 @@ final class MynaTailnetBridge: @unchecked Sendable {
     return folder.path
   }
 
+  /// Tailscale's own work (starting the node, reading its state) runs here,
+  /// one call at a time, never on the shared system queues that Flutter's
+  /// plugins answer from: a slow Tailscale must not stall anything else.
+  private static let work = DispatchQueue(label: "com.lightwave.myna.tailnet", qos: .userInitiated)
+
   func register(messenger: FlutterBinaryMessenger) {
     FlutterMethodChannel(name: "com.lightwave.myna/tailnet", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, result in
@@ -1793,12 +1798,12 @@ final class MynaTailnetBridge: @unchecked Sendable {
         case "start":
           let args = call.arguments as? [String: Any]
           let targets = (args?["targets"] as? [String]) ?? []
-          DispatchQueue.global(qos: .userInitiated).async {
+          Self.work.async {
             let reply = self.start(targets: targets)
             DispatchQueue.main.async { result(reply) }
           }
         case "status":
-          DispatchQueue.global(qos: .userInitiated).async {
+          Self.work.async {
             let reply = self.statusReply()
             DispatchQueue.main.async { result(reply) }
           }
@@ -1820,6 +1825,9 @@ final class MynaTailnetBridge: @unchecked Sendable {
       guard parts.count == 2, let port = Int(parts[1]) else { continue }
       forwarders[target] = TailnetForwarder(host: String(parts[0]), port: port, dial: { [weak self] host, port in
         guard let node = self?.currentNode() else { throw TailnetNotRunning() }
+        // Until Tailscale is connected a dial waits with no end, so refuse
+        // right away: the request fails at once and is tried again later.
+        guard (try? node.status())?.state == "Running" else { throw TailnetNotRunning() }
         return try node.dial(host: host, port: port)
       })
     }
@@ -1938,8 +1946,13 @@ final class TailnetForwarder: @unchecked Sendable {
       var yes: Int32 = 1
       setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
       let host = self.host, port = self.port, dial = self.dial
-      DispatchQueue.global(qos: .userInitiated).async {
-        guard let remote = try? dial(host, port), remote >= 0 else { Darwin.close(client); return }
+      // Each connection gets its own thread for its whole life (it blocks in
+      // the dial, then waits on its two pumps). On the shared system queue a
+      // few stuck connections could use up the threads every plugin answers
+      // from, and the app would stop starting.
+      let connection = Thread {
+        guard let remote = TailnetForwarder.dial(host: host, port: port, within: TailnetForwarder.dialLimit, using: dial)
+        else { Darwin.close(client); return }
         var on: Int32 = 1
         setsockopt(remote, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let done = DispatchGroup()
@@ -1955,7 +1968,49 @@ final class TailnetForwarder: @unchecked Sendable {
         Darwin.close(client)
         Darwin.close(remote)
       }
+      connection.name = "myna.tailnet.connection"
+      connection.start()
     }
+  }
+
+  /// How long a connection waits for Tailscale to reach the server.
+  static let dialLimit: TimeInterval = 8
+
+  /// Runs [dial] on a thread of its own and waits at most [within] seconds.
+  /// Returns nil when it fails or takes too long. A late answer is closed.
+  static func dial(host: String, port: Int, within: TimeInterval,
+                   using dial: @escaping (String, Int) throws -> Int32) -> Int32? {
+    final class Outcome: @unchecked Sendable {
+      let lock = NSLock()
+      var fd: Int32 = -1
+      var abandoned = false
+    }
+    let outcome = Outcome()
+    let finished = DispatchSemaphore(value: 0)
+    let worker = Thread {
+      let fd = (try? dial(host, port)) ?? -1
+      outcome.lock.lock()
+      if outcome.abandoned {
+        outcome.lock.unlock()
+        if fd >= 0 { Darwin.close(fd) }
+        return
+      }
+      outcome.fd = fd
+      outcome.lock.unlock()
+      finished.signal()
+    }
+    worker.name = "myna.tailnet.dial"
+    worker.start()
+    let inTime = finished.wait(timeout: .now() + within) == .success
+    outcome.lock.lock()
+    defer { outcome.lock.unlock() }
+    if !inTime {
+      outcome.abandoned = true
+      // The dial may have finished between the timeout and the lock.
+      if outcome.fd >= 0 { Darwin.close(outcome.fd); outcome.fd = -1 }
+      return nil
+    }
+    return outcome.fd >= 0 ? outcome.fd : nil
   }
 
   /// Copies bytes until either side closes, then shuts the other side down so
