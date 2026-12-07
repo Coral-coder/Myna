@@ -43,6 +43,10 @@ type launcherSettings struct {
 	// The window's password, kept only as a bcrypt hash. Delete this entry
 	// from launcher.json to choose a new password.
 	PasswordHash string `json:"password_hash,omitempty"`
+	// Ports on this computer, if the defaults in ports.go clash with
+	// something else. Leave out to use the defaults.
+	WindowPort  int `json:"window_port,omitempty"`
+	NetworkPort int `json:"home_network_port,omitempty"`
 }
 
 func loadSettings() launcherSettings {

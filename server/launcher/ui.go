@@ -11,11 +11,6 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-const (
-	uiPort    = "8788"
-	lanPort   = "8789"
-	statusURL = "http://127.0.0.1:" + uiPort + "/"
-)
 
 func qrImage(text string) string {
 	png, err := qrcode.Encode(text, qrcode.Medium, 320)
@@ -225,6 +220,12 @@ setInterval(async () => {
 		// can reach these pages under another name.
 		if host := r.Host; host != "127.0.0.1:"+uiPort && host != "localhost:"+uiPort {
 			http.Error(w, "this page is only for this computer", http.StatusForbidden)
+			return
+		}
+		// Lets a second copy tell this server apart from another program
+		// that happens to hold the same port.
+		if r.URL.Path == identityPath {
+			_, _ = w.Write([]byte(identityAnswer))
 			return
 		}
 		guarded.ServeHTTP(w, r)

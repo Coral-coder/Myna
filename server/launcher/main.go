@@ -7,11 +7,9 @@ package main
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"time"
 )
 
 func main() {
@@ -26,21 +24,18 @@ func main() {
 			windowOnly = true
 		}
 	}
+	applyPortSettings(loadSettings())
 	if windowOnly {
+		findRunningWindowPort()
 		runWindow()
 		return
 	}
 
-	// One server at a time. If the status port is taken, the server is already
-	// running, so this copy just becomes its window.
-	listener, err := net.Listen("tcp", "127.0.0.1:"+uiPort)
-	// Right after an update the previous copy is still letting go of the
-	// port; wait for it rather than mistake it for a running server.
-	for tries := 0; err != nil && afterUpdate && tries < 40; tries++ {
-		time.Sleep(250 * time.Millisecond)
-		listener, err = net.Listen("tcp", "127.0.0.1:"+uiPort)
-	}
-	if err != nil {
+	// One server at a time. If another Myna Server already holds the window
+	// port, this copy just becomes its window. Another program on that port
+	// is stepped around (ports.go), never mistaken for Myna.
+	listener, running := claimWindowPort(afterUpdate)
+	if running {
 		runWindow()
 		return
 	}

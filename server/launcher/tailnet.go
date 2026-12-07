@@ -16,9 +16,15 @@ import (
 // rights). The server joins your private network as "myna-server" and listens
 // only there; requests are passed to the Python worker on this computer.
 
+// workerProxy passes requests to the worker on whatever port it was given
+// this run (see ports.go), read at each request.
 func workerProxy() *httputil.ReverseProxy {
-	target, _ := url.Parse("http://127.0.0.1:" + workerPort)
-	return httputil.NewSingleHostReverseProxy(target)
+	return &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		target, _ := url.Parse("http://127.0.0.1:" + currentWorkerPort())
+		r.SetURL(target)
+		r.Out.Host = r.In.Host
+		r.SetXForwarded()
+	}}
 }
 
 func runTailnet(ctx context.Context, st *status) {
