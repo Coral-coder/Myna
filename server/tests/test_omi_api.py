@@ -574,3 +574,60 @@ def test_offline_recordings_are_refused_so_the_phone_keeps_them(client):
     assert response.status_code == 400
     body = response.json()
     assert body["code"] == "server_refused" and "phone" in body["detail"]
+
+
+def quiet_talk(scale=0.02, rate=16000):
+    """A pause, then a voice that rises and falls, then a pause."""
+    t = np.arange(rate * 2, dtype=np.float32)
+    envelope = 0.5 + 0.5 * np.sin(2 * np.pi * 3 * t / rate) ** 2
+    voice = 0.1 * envelope * np.sin(2 * np.pi * 220 * t / rate)
+    pause = np.zeros(rate // 2, dtype=np.float32)
+    return (np.concatenate([pause, voice, pause]) * scale).astype(np.float32)
+
+
+def test_live_gain_raises_quiet_speech_and_leaves_silence_alone():
+    from myna_server.audio import LiveGain
+
+    booster = LiveGain()
+    quiet = quiet_talk()  # a bracelet's voice, well under the Omi's level
+    out = np.concatenate([booster.apply(chunk) for chunk in np.array_split(quiet, 48)])
+    assert booster.gain > 4
+    voice = slice(quiet.size // 2, quiet.size - 8000)
+    assert float(np.sqrt(np.mean(out[voice] ** 2))) > float(np.sqrt(np.mean(quiet[voice] ** 2))) * 4
+    assert np.abs(out).max() <= 1.0
+
+    still = LiveGain()
+    hush = np.full(16000, 0.0004, dtype=np.float32)  # steady background, no speech
+    still.apply(hush)
+    assert still.gain == 1.0
+
+
+def test_live_gain_backs_off_at_once_when_it_gets_loud():
+    from myna_server.audio import LiveGain
+
+    booster = LiveGain()
+    for chunk in np.array_split(quiet_talk(), 48):
+        booster.apply(chunk)
+    raised = booster.gain
+    loud = quiet_talk(scale=9)[8000:24000]
+    booster.apply(loud)
+    assert booster.gain < raised and booster.gain <= 1.0 + 1e-6
+
+
+def test_live_gain_extra_boost_and_off():
+    from myna_server.audio import LiveGain
+
+    tone = np.full(1600, 0.01, dtype=np.float32)
+    assert np.allclose(LiveGain(auto=False, extra_db=12).apply(tone), tone * 10 ** (12 / 20), atol=1e-6)
+    assert LiveGain(auto=False).apply(tone) is tone
+    assert np.allclose(LiveGain(auto=False, extra_db=99).extra, 10 ** (24 / 20))
+
+
+def test_listen_boosts_a_quiet_stream_when_asked(app, client):
+    audio = np.concatenate([quiet_talk(scale=0.01), np.zeros(16000, dtype=np.float32)])
+    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+    with client.websocket_connect("/v4/listen?sample_rate=16000&codec=pcm16&auto_gain=enabled&gain=6",
+                                  headers=AUTH) as ws:
+        ws.send_bytes(pcm)
+        segments = json.loads(ws.receive_text())
+        assert segments and segments[0]["text"].startswith("heard ")

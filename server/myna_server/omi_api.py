@@ -29,6 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from . import omi_stt
+from .audio import LiveGain
 from .store import Store
 
 UID = "myna"                 # one person per server; the app needs some uid
@@ -866,7 +867,8 @@ def register(
     # -- live listening ---------------------------------------------------------------
 
     @app.websocket("/v4/listen")
-    async def listen(websocket: WebSocket, codec: str = "pcm16", sample_rate: int = 16000):
+    async def listen(websocket: WebSocket, codec: str = "pcm16", sample_rate: int = 16000,
+                     gain: float = 0.0, auto_gain: str = ""):
         """The Omi app's live audio. Audio in (PCM, Opus or AAC); transcript
         segments out as they're heard. Each line is saved to this server's
         transcript, which is written up into conversations as usual; a new
@@ -888,6 +890,10 @@ def register(
         opened = time.time()
         live = tracker.stream_open("omi-app", codec) if tracker is not None else None
         stream = omi_stt.OmiStream()
+        # The Bee's AAC arrives quiet and the bracelet has no mic gain to raise,
+        # so its stream is boosted here by default; any stream can ask for it.
+        auto = auto_gain.lower() in {"1", "true", "enabled", "on"} if auto_gain else decoder.codec == "aac"
+        booster = LiveGain(auto=auto, extra_db=gain)
         elapsed = {"s": 0.0}
         announced = {row["id"] for row in store.browse("conversation", limit=20)}
         lock = asyncio.Lock()
@@ -942,7 +948,7 @@ def register(
                         continue  # one bad frame never ends the session
                     if live is not None:
                         tracker.stream_audio(live, len(pcm) / omi_stt.RATE)
-                    for utt in stream.feed(pcm):
+                    for utt in stream.feed(booster.apply(pcm)):
                         await send_utterance(utt)
                     continue
                 text = message.get("text")
