@@ -93,6 +93,9 @@ WRITING = (
     ("bartowski/Qwen_Qwen3-32B-GGUF", "Qwen_Qwen3-32B-Q4_K_M.gguf", "Qwen 3 32B", 19.8, "Bigger than the card: run shared or on the processor."),
     ("bartowski/Qwen2.5-32B-Instruct-GGUF", "Qwen2.5-32B-Instruct-Q4_K_M.gguf", "Qwen 2.5 32B", 19.9, "Bigger than the card: run shared or on the processor."),
     ("bartowski/DeepSeek-R1-Distill-Qwen-32B-GGUF", "DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf", "DeepSeek R1 distill 32B", 19.9, "Reasons before answering; shared or processor."),
+    ("unsloth/gpt-oss-120b-GGUF", "gpt-oss-120b-F16.gguf", "GPT-OSS 120B", 65.4,
+     "Big and fast for its size: only about 5B of it works on each word, so it runs several times faster on the "
+     "processor than a dense 70B model of a similar download. Your 128 GB of memory holds it."),
     ("bartowski/Llama-3.3-70B-Instruct-GGUF", "Llama-3.3-70B-Instruct-Q4_K_M.gguf", "Llama 3.3 70B", 42.5, "The largest here. Your 128 GB of memory holds it; slow but thorough."),
 )
 

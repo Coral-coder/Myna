@@ -518,7 +518,7 @@ def fit_label(model_file: str, size_gb: float, card_gb: float | None = None) -> 
 
 
 def runner_args(device: str, model: str, context: int, port: int, threads: int, mtp: bool = False,
-                embedding: bool = False) -> list[str]:
+                embedding: bool = False, extra: list[str] | tuple[str, ...] = ()) -> list[str]:
     """llama-server's options for where a model runs. Only options this
     llama.cpp build (b12400) accepts; an unknown one stops the model loading.
 
@@ -531,6 +531,7 @@ def runner_args(device: str, model: str, context: int, port: int, threads: int, 
     paged back in from disk mid-answer) and the processor's share runs on the
     fast cores only.
     cpu: everything on the processor, read fully into memory.
+    extra: tuned settings from speedtune (they bring their own thread count).
     """
     args = ["-m", model, "-c", str(context), "--host", "127.0.0.1", "--port", str(port),
             # Notes and answers don't need the model's visible "thinking"; it only costs time.
@@ -545,11 +546,13 @@ def runner_args(device: str, model: str, context: int, port: int, threads: int, 
         # The model drafts the next words with its own built-in head and checks them in one pass.
         args += ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
     if device == "gpu":
-        return args + ["-ngl", "999"]
-    args += ["-lm", "none", "-t", str(threads)]
+        return args + ["-ngl", "999"] + list(extra)
+    args += ["-lm", "none"]
+    if "-t" not in extra:
+        args += ["-t", str(threads)]
     if device == "cpu":
-        return args + ["-ngl", "0"]
-    return args
+        args += ["-ngl", "0"]
+    return args + list(extra)
 
 
 def cpu_threads(configured: int = 0) -> int:
@@ -615,6 +618,16 @@ class Speeds:
             mix = 0.7 if mine["requests"] else 0.0
             mine["writing"] = mine["writing"] * mix + writing * (1 - mix)
             mine["requests"] += 1
+            try:
+                self._path().write_text(json.dumps(self.table, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+
+    def note(self, key: str, name: str, value) -> None:
+        """Keep one value on a row (used by the speed tune)."""
+        with self._lock:
+            self._load()
+            self.table.setdefault(key, {})[name] = value
             try:
                 self._path().write_text(json.dumps(self.table, indent=1), encoding="utf-8")
             except OSError:
@@ -757,6 +770,11 @@ class LlamaWriter:
         self.placed_because = ""  # why, when placed automatically
         self._move = False        # place it again before the next request
         self._loaded_bytes = 0.0
+        self.profile = None       # the speed-tune setting it runs with (speedtune.Profile)
+        self.tune_why = ""
+        self._retune = False      # reload with the next setting once idle
+        self._last_used = 0.0
+        self._idler = None
         _WRITERS[role] = self
 
     def _twin(self) -> "LlamaWriter | None":
@@ -986,7 +1004,7 @@ class LlamaWriter:
                 subprocess.run(["taskkill", "/F", "/IM", "llama-server.exe"], capture_output=True,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             log_path = data_dir() / f"llama-server-{self._role}.log"
-            log = open(log_path, "w", encoding="utf-8", errors="replace")
+            open(log_path, "w", encoding="utf-8").close()   # a fresh log for this load
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             # Where it runs: all on the graphics card, all on the processor, or
             # (no setting) llama.cpp fits what it can on the card by itself.
@@ -1011,55 +1029,160 @@ class LlamaWriter:
                 budget.make_room(key, "gpu", min(size, 9 * GB))
             self.running_on = device
             self._loaded_bytes = size
-            arguments = runner_args(device, model, self._config.llm_context, self._port,
-                                    cpu_threads(getattr(self._config, "cpu_threads", 0)),
-                                    mtp="mtp" in self._repo.lower(), embedding=self._role == "embedder")
-            import time
+            mtp = "mtp" in self._repo.lower()
+            plain = runner_args(device, model, self._config.llm_context, self._port,
+                                cpu_threads(getattr(self._config, "cpu_threads", 0)),
+                                mtp=mtp, embedding=self._role == "embedder")
+            from . import speedtune
 
-            budget.loading.acquire()   # one model loads at a time
-            loading = True
-            try:
-                self._process = subprocess.Popen(
-                    [str(exe), *arguments],
-                    stdout=log, stderr=subprocess.STDOUT, cwd=str(exe.parent), creationflags=flags,
-                )
-            except Exception:
-                loading = False
-                budget.loading.release()
-                raise
-
-            def loaded() -> None:
-                nonlocal loading
-                if loading:
-                    loading = False
-                    budget.loading.release()
-
-            deadline = time.time() + 600
-            try:
-                while time.time() < deadline:
-                    if self._process.poll() is not None:
-                        tail = log_path.read_text(encoding="utf-8", errors="replace")[-400:]
-                        raise RuntimeError(f"The model runner stopped while loading. {tail.strip()}")
-                    try:
-                        with urllib.request.urlopen(f"http://127.0.0.1:{self._port}/health", timeout=3) as reply:
-                            if reply.status == 200:
-                                where = {"gpu": "the graphics card", "cpu": "the processor"}.get(
-                                    device, "the graphics card and processor together"
-                                )
-                                self.status = f"Ready on {where}" + (
-                                    f" (placed automatically: {self.placed_because})" if self.placed_because else "")
-                                budget.register(key, "gpu" if device == "gpu" else "ram", size,
-                                                self._unload_for_room, keep=self._role == "checker")
-                                return
-                    except Exception:
-                        time.sleep(1)
-                raise RuntimeError("The model took too long to load.")
-            finally:
-                loaded()
+            self.profile, self.tune_why = None, ""
+            found = []
+            if self._role == "llm":
+                found = speedtune.profiles(device, self._file, size / GB, is_moe(self._file), mtp,
+                                           int(getattr(self._config, "cpu_threads", 0) or 0))
+            profile, why = speedtune.choose(self._file, device, found, speeds)
+            if profile is not None:
+                try:
+                    extra = list(profile.args)
+                    if profile.draft is not None:
+                        self.status = f"Downloading {profile.draft[1]} (guesses ahead for the main model)…"
+                        extra += speedtune.draft_args(self._download(*profile.draft))
+                    self._start(exe, runner_args(device, model, self._config.llm_context, self._port,
+                                                 cpu_threads(getattr(self._config, "cpu_threads", 0)),
+                                                 mtp=mtp, extra=extra), log_path, flags, device, key, size)
+                    self.profile, self.tune_why = profile, why
+                except Exception as error:
+                    # That setting stops it loading here: never try it again,
+                    # and load with the plain settings it used before.
+                    speeds.note(speedtune.key(self._file, device, profile.name), "failed", str(error)[:300])
+                    self._stop()
+                    self._start(exe, plain, log_path, flags, device, key, size)
+            else:
+                self._start(exe, plain, log_path, flags, device, key, size)
+            if self.profile is not None:
+                self.status += f" · speed tune: {self.profile.label} ({self.tune_why})"
+                self._watch_idle()
         except Exception as error:
             self._stop()
             self.status = f"Couldn't load: {error}"
             raise
+
+    def _start(self, exe, arguments: list[str], log_path, flags, device: str, key: str, size: float) -> None:
+        """Start llama-server with these options and wait until it answers."""
+        import subprocess
+        import time
+        import urllib.request
+
+        from .memory import budget
+
+        log = open(log_path, "a", encoding="utf-8", errors="replace")
+        log.write("\n== llama-server " + " ".join(arguments) + "\n")
+        log.flush()
+        budget.loading.acquire()   # one model loads at a time
+        loading = True
+        try:
+            self._process = subprocess.Popen(
+                [str(exe), *arguments],
+                stdout=log, stderr=subprocess.STDOUT, cwd=str(exe.parent), creationflags=flags,
+            )
+        except Exception:
+            loading = False
+            budget.loading.release()
+            raise
+
+        def loaded() -> None:
+            nonlocal loading
+            if loading:
+                loading = False
+                budget.loading.release()
+
+        deadline = time.time() + 600
+        try:
+            while time.time() < deadline:
+                if self._process.poll() is not None:
+                    tail = log_path.read_text(encoding="utf-8", errors="replace")[-400:]
+                    raise RuntimeError(f"The model runner stopped while loading. {tail.strip()}")
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{self._port}/health", timeout=3) as reply:
+                        if reply.status == 200:
+                            where = {"gpu": "the graphics card", "cpu": "the processor"}.get(
+                                device, "the graphics card and processor together"
+                            )
+                            self.status = f"Ready on {where}" + (
+                                f" (placed automatically: {self.placed_because})" if self.placed_because else "")
+                            budget.register(key, "gpu" if device == "gpu" else "ram", size,
+                                            self._unload_for_room, keep=self._role == "checker")
+                            return
+                except Exception:
+                    time.sleep(1)
+            raise RuntimeError("The model took too long to load.")
+        finally:
+            loaded()
+
+    def _download(self, repo: str, file: str) -> str:
+        """Another model file (a speed-tune draft model), cached beside the main ones."""
+        from huggingface_hub import hf_hub_download
+
+        cache = data_dir() / "models" / "llm"
+        try:
+            return hf_hub_download(repo_id=repo, filename=file, cache_dir=str(cache), local_files_only=True)
+        except Exception:
+            return hf_hub_download(repo_id=repo, filename=file, cache_dir=str(cache))
+
+    # -- the speed tune ---------------------------------------------------------
+
+    def _measured(self, timings: dict) -> None:
+        """After a request: keep its speed, and if the speed tune wants to try
+        another setting (or has found the fastest), reload once idle."""
+        import time
+
+        self._last_used = time.time()
+        if not timings:
+            return
+        speeds.record(self._file, self.running_on or self._device, timings)
+        if self.profile is None or self._role != "llm":
+            return
+        from . import speedtune
+        from .memory import GB
+
+        device = self.running_on
+        speeds.record(speedtune.key(self._file, device, self.profile.name), device, timings)
+        found = speedtune.profiles(device, self._file, self._loaded_bytes / GB, is_moe(self._file),
+                                   "mtp" in self._repo.lower(), int(getattr(self._config, "cpu_threads", 0) or 0))
+        nxt, _ = speedtune.choose(self._file, device, found, speeds)
+        self._retune = nxt is not None and nxt.name != self.profile.name
+
+    def _watch_idle(self) -> None:
+        """Once per runner: a background check that reloads the model with the
+        next setting to try, only after it has sat unused for a while, so
+        nobody waits for a reload in the middle of a request."""
+        if self._idler is not None and self._idler.is_alive():
+            return
+        import time
+
+        from . import speedtune
+
+        def watch() -> None:
+            while True:
+                time.sleep(15)
+                if not self._retune or self._process is None or self._process.poll() is not None:
+                    continue
+                if time.time() - self._last_used < speedtune.IDLE_BEFORE_SWITCH:
+                    continue
+                if not self._lock.acquire(blocking=False):
+                    continue
+                try:
+                    if self._retune:
+                        self._retune = False
+                        self._stop()
+                        self._ensure_running()
+                except Exception:
+                    pass   # loads again (or falls back) on the next request
+                finally:
+                    self._lock.release()
+
+        self._idler = threading.Thread(target=watch, daemon=True, name=f"speed-tune-{self._role}")
+        self._idler.start()
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         """Meaning-vectors for `texts` (the embedder role)."""
@@ -1137,7 +1260,7 @@ class LlamaWriter:
                         prompt = fit_text(prompt, int(len(prompt) * 0.6))
                         continue
                     raise RuntimeError(f"the writing model refused the request ({error.code}): {detail}") from error
-            speeds.record(self._file, self.running_on or self._device, answer.get("timings") or {})
+            self._measured(answer.get("timings") or {})
             if self._device == "auto" and self._role != "embedder":
                 # Measured enough here to compare? Then place it again (on the
                 # other device to try it, or where it is best) before the next request.
@@ -1193,6 +1316,7 @@ class LlamaWriter:
                 data=body, headers={"Content-Type": "application/json"},
             )
             splitter = _ThinkSplitter()
+            timings: dict = {}
             with urllib.request.urlopen(request, timeout=600) as reply:
                 for raw in reply:
                     line = raw.decode("utf-8", "replace").strip()
@@ -1205,6 +1329,8 @@ class LlamaWriter:
                         chunk = json.loads(data)
                     except ValueError:
                         continue
+                    if chunk.get("timings"):
+                        timings = chunk["timings"]   # llama-server puts them on the last chunk
                     delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
                     reasoning = delta.get("reasoning_content")
                     if reasoning:
@@ -1213,6 +1339,7 @@ class LlamaWriter:
                     if piece:
                         yield from splitter.feed(piece)
             yield from splitter.flush()
+            self._measured(timings)
 
 
 class _ThinkSplitter:
