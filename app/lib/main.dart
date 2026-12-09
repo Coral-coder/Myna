@@ -251,6 +251,8 @@ Future _init() async {
     'myna_transcription',
     () => MynaTranscription.useMynaAtLaunch().timeout(const Duration(seconds: 3), onTimeout: () {}),
   );
+  // Old conversations were cleared on the Myna Server; drop the phone's copy once too.
+  MynaTranscription.cleanStartOnce();
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.

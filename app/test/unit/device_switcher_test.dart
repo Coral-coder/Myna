@@ -29,6 +29,10 @@ class _Rig {
         if (ok) connected.add(device.id);
         return ok;
       },
+      scan: () async {
+        scans++;
+        inRange = Set.of(nextScan ?? inRange);
+      },
     );
   }
 
@@ -41,6 +45,8 @@ class _Rig {
   final List<String> log = [];
   bool connectResult;
   Completer<bool>? connectGate;
+  int scans = 0;
+  Set<String>? nextScan;
   late final DeviceSwitcher switcher;
 }
 
@@ -131,6 +137,100 @@ void main() {
         async.flushMicrotasks();
         expect(rig.log, ['active:BEE-1', 'connect:BEE-1', 'active:OMI-1']);
         expect(rig.active, rig.omi);
+      });
+    });
+  });
+
+  group('using whichever device is on', () {
+    test('a drop with no recent scan looks before giving up, and finds the Bee', () {
+      fakeAsync((async) {
+        final rig = _Rig()..nextScan = {'BEE-1'};
+        rig.switcher.onActiveLost('OMI-1');
+        async.elapse(const Duration(seconds: 9));
+        async.flushMicrotasks();
+        expect(rig.scans, 1);
+        expect(rig.log, ['active:BEE-1', 'connect:BEE-1', 'release:OMI-1']);
+      });
+    });
+
+    test('at launch, an Omi that is off gives way to a Bee that is on', () {
+      fakeAsync((async) {
+        final rig = _Rig()..nextScan = {'BEE-1'};
+        rig.switcher.watchForAnotherDevice();
+        async.elapse(const Duration(seconds: 7));
+        expect(rig.log, isEmpty);
+        async.elapse(const Duration(seconds: 2));
+        async.flushMicrotasks();
+        expect(rig.log, ['active:BEE-1', 'connect:BEE-1', 'release:OMI-1']);
+        expect(rig.active, rig.bee);
+        expect(rig.switcher.lookingForAnother, isFalse);
+      });
+    });
+
+    test('keeps looking until a device comes on, then stops', () {
+      fakeAsync((async) {
+        final rig = _Rig()..nextScan = {};
+        rig.switcher.watchForAnotherDevice();
+        async.elapse(const Duration(seconds: 9));
+        async.flushMicrotasks();
+        expect(rig.log, isEmpty);
+        expect(rig.switcher.lookingForAnother, isTrue);
+        rig.nextScan = {'BEE-1'};
+        async.elapse(const Duration(seconds: 31));
+        async.flushMicrotasks();
+        expect(rig.active, rig.bee);
+        expect(rig.switcher.lookingForAnother, isFalse);
+        final scans = rig.scans;
+        async.elapse(const Duration(minutes: 5));
+        expect(rig.scans, scans);
+      });
+    });
+
+    test('the active device coming back on its own ends the search', () {
+      fakeAsync((async) {
+        final rig = _Rig()..nextScan = {};
+        rig.switcher.watchForAnotherDevice();
+        async.elapse(const Duration(seconds: 9));
+        async.flushMicrotasks();
+        rig.connected.add('OMI-1');
+        rig.switcher.onConnected('OMI-1');
+        expect(rig.switcher.lookingForAnother, isFalse);
+        async.elapse(const Duration(minutes: 5));
+        expect(rig.log, isEmpty);
+      });
+    });
+
+    test('looks less often after a while, to spare the battery', () {
+      fakeAsync((async) {
+        final rig = _Rig()..nextScan = {};
+        rig.switcher.watchForAnotherDevice();
+        async.elapse(const Duration(seconds: 8) + const Duration(seconds: 30) * 9);
+        async.flushMicrotasks();
+        expect(rig.scans, 10);
+        async.elapse(const Duration(seconds: 60));
+        expect(rig.scans, 10);
+        async.elapse(const Duration(seconds: 61));
+        expect(rig.scans, 11);
+      });
+    });
+
+    test('with only one remembered device there is nothing to look for', () {
+      fakeAsync((async) {
+        final rig = _Rig()..remembered = [_device('OMI-1', DeviceType.omi)];
+        rig.switcher.watchForAnotherDevice();
+        expect(rig.switcher.lookingForAnother, isFalse);
+        async.elapse(const Duration(minutes: 3));
+        expect(rig.scans, 0);
+      });
+    });
+
+    test('a tap on Disconnect stops the search', () {
+      fakeAsync((async) {
+        final rig = _Rig()..nextScan = {};
+        rig.switcher.watchForAnotherDevice();
+        rig.switcher.stopLooking();
+        async.elapse(const Duration(minutes: 3));
+        expect(rig.scans, 0);
       });
     });
   });

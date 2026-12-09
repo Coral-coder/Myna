@@ -60,7 +60,11 @@ class DeviceSwitcher {
     required this.setActive,
     required this.connect,
     required this.release,
+    this.scan,
     this.failoverDelay = const Duration(seconds: 8),
+    this.lookEvery = const Duration(seconds: 30),
+    this.lookEveryLater = const Duration(minutes: 2),
+    this.quickLooks = 10,
   });
 
   final List<BtDevice> Function() remembered;
@@ -70,10 +74,24 @@ class DeviceSwitcher {
   final DeviceSetActive setActive;
   final DeviceConnect connect;
   final DeviceRelease release;
+
+  /// A short Bluetooth scan that refreshes [inRangeIds]. Without it Myna only
+  /// knows what the last scan saw, which is often nothing.
+  final Future<void> Function()? scan;
   final Duration failoverDelay;
+
+  /// While no remembered device is connected, how often Myna looks for one:
+  /// every [lookEvery] for the first [quickLooks] looks, then every
+  /// [lookEveryLater] to spare the battery.
+  final Duration lookEvery;
+  final Duration lookEveryLater;
+  final int quickLooks;
 
   int _attempt = 0;
   Timer? _failover;
+  Timer? _look;
+  int _looks = 0;
+  bool _looking = false;
   bool _disposed = false;
 
   /// The device a switch is connecting to right now, if any.
@@ -125,18 +143,112 @@ class DeviceSwitcher {
   /// Call whenever a device connects: a reconnect of the active one ends any
   /// pending fallback.
   void onConnected(String deviceId) {
-    if (DeviceSwitchPolicy.sameId(deviceId, activeId())) _failover?.cancel();
+    if (DeviceSwitchPolicy.sameId(deviceId, activeId())) {
+      _failover?.cancel();
+      _stopLooking();
+    }
+  }
+
+  /// Whether Myna is looking for another remembered device to switch to.
+  bool get lookingForAnother => _look != null;
+
+  /// Call at launch and whenever Myna tries to reach the active device: if
+  /// it isn't connected after [failoverDelay] and another remembered device
+  /// is around, Myna switches to that one, and keeps looking until one of
+  /// them connects. With only one remembered device this does nothing; the
+  /// usual reconnect brings that one back.
+  void watchForAnotherDevice() {
+    if (_disposed || alternatives.isEmpty || _look != null) return;
+    _looks = 0;
+    _look = Timer(failoverDelay, _lookOnce);
+  }
+
+  /// Stops looking for another device, after a tap on Disconnect say.
+  void stopLooking() => _stopLooking();
+
+  void _stopLooking() {
+    _look?.cancel();
+    _look = null;
+    _looks = 0;
+  }
+
+  void _scheduleNextLook() {
+    if (_disposed) return;
+    _looks++;
+    _look = Timer(_looks < quickLooks ? lookEvery : lookEveryLater, _lookOnce);
+  }
+
+  void _lookOnce() {
+    if (_disposed || _looking) return;
+    final active = activeId();
+    if (alternatives.isEmpty || (active.isNotEmpty && isConnected(active))) {
+      _stopLooking();
+      return;
+    }
+    if (switching != null) {
+      _scheduleNextLook();
+      return;
+    }
+    _looking = true;
+    unawaited(_lookForAnother(active).whenComplete(() {
+      _looking = false;
+      if (_disposed) return;
+      final now = activeId();
+      if (now.isNotEmpty && isConnected(now)) {
+        _stopLooking();
+      } else {
+        _scheduleNextLook();
+      }
+    }));
+  }
+
+  Future<bool> _lookForAnother(String lostId) async {
+    try {
+      await scan?.call();
+    } catch (_) {
+      return false;
+    }
+    if (_disposed) return false;
+    if (lostId.isNotEmpty && isConnected(lostId)) return false;
+    return _moveTo(lostId, DeviceSwitchPolicy.failoverTarget(
+      remembered: remembered(),
+      lostId: lostId,
+      inRangeIds: inRangeIds(),
+    ));
   }
 
   Future<bool> _failOver(String lostId, int attempt) async {
     if (_disposed || attempt != _attempt) return false;
     if (!DeviceSwitchPolicy.sameId(activeId(), lostId) || isConnected(lostId)) return false;
-    final target = DeviceSwitchPolicy.failoverTarget(
+    var target = DeviceSwitchPolicy.failoverTarget(
       remembered: remembered(),
       lostId: lostId,
       inRangeIds: inRangeIds(),
     );
-    if (target == null) return false;
+    if (target == null && scan != null) {
+      // The last scan is usually old: look now before giving up.
+      try {
+        await scan!();
+      } catch (_) {}
+      if (_disposed || attempt != _attempt) return false;
+      if (!DeviceSwitchPolicy.sameId(activeId(), lostId) || isConnected(lostId)) return false;
+      target = DeviceSwitchPolicy.failoverTarget(
+        remembered: remembered(),
+        lostId: lostId,
+        inRangeIds: inRangeIds(),
+      );
+    }
+    if (target == null) {
+      // Nothing else around yet: keep looking, so whichever device comes on
+      // first (the one that dropped or another) is picked up.
+      watchForAnotherDevice();
+      return false;
+    }
+    return _moveTo(lostId, target);
+  }
+
+  Future<bool> _moveTo(String lostId, BtDevice? target) async {
+    if (_disposed || target == null) return false;
 
     final mine = ++_attempt;
     _setSwitching(target);
@@ -152,7 +264,7 @@ class DeviceSwitcher {
         ));
         return false;
       }
-      await release(lostId);
+      if (lostId.isNotEmpty) await release(lostId);
       return true;
     } finally {
       if (_isCurrent(mine)) _setSwitching(null);
@@ -170,6 +282,7 @@ class DeviceSwitcher {
   void dispose() {
     _disposed = true;
     _failover?.cancel();
+    _look?.cancel();
     unawaited(_changes.close());
   }
 }
