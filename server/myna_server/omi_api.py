@@ -29,7 +29,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from . import conversations, omi_stt
-from .audio import LiveGain
+from .audio import AudioError, LiveGain, decode_wav, resample_to_16k
+from .owner_voice import UNSURE, YOU, OwnerVoice, keep_print, print_of_line
 from .store import Store
 
 UID = "myna"                 # one person per server; the app needs some uid
@@ -211,6 +212,15 @@ def label_lines(store: Store, line_ids: list[str], *, is_user: bool, person_id: 
         if any(data.get(k) != labelled[k] for k in ("isUser", "personId", "speakerLabelSource")):
             _put(store, "utterance", line_id, labelled)
         done.append(line_id)
+    # The wearer's own labels teach the voice profile: "you" adds those lines'
+    # voice prints, anything else takes them back out.
+    if source == "manual" and done:
+        owner = OwnerVoice(store)
+        if is_user:
+            for line_id in done:
+                owner.learn(line_id, print_of_line(store, line_id))
+        else:
+            owner.unlearn(done)
     return done
 
 
@@ -793,6 +803,62 @@ def register(
         given = value if value else payload.get("value")
         return _assign_legacy(conversation_id, _ids(payload.get("segment_ids")), kind, given, speaker_id)
 
+    # -- the wearer's voice ("speech profile" in the Omi app) --------------------------
+    # The app's "teach your voice" page records the wearer reading aloud and
+    # uploads it here; its voice prints become the profile that tells the
+    # wearer's own lines from people talking nearby (see owner_voice.py).
+
+    owner_voice = OwnerVoice(store)
+
+    @app.get("/v3/speech-profile")
+    def speech_profile_status(_: None = Depends(paired)) -> dict:
+        return {"has_profile": owner_voice.has_profile()}
+
+    @app.get("/v3/speech-profile/stt-availability")
+    def speech_profile_stt(_: None = Depends(paired)) -> dict:
+        return {"available": True}
+
+    @app.get("/v4/speech-profile")
+    def speech_profile_url(_: None = Depends(paired)) -> dict:
+        # The recording itself isn't kept, only its voice prints.
+        return {"url": None}
+
+    @app.get("/v3/speech-profile/expand")
+    def speech_profile_samples(_: None = Depends(paired)) -> list:
+        return []
+
+    @app.delete("/v3/speech-profile/expand")
+    def speech_profile_sample_delete(_: None = Depends(paired)) -> dict:
+        return {"status": "ok"}
+
+    @app.post("/v3/upload-audio")
+    async def speech_profile_upload(request: Request, _: None = Depends(paired)) -> dict:
+        printer = voice_print()
+        if printer is None:
+            raise HTTPException(status_code=503, detail="Speaker separation is off on this server, so it can't learn a voice.")
+        body = await request.body()
+        wav = _uploaded_file(request.headers.get("content-type") or "", body)
+        try:
+            samples, rate = decode_wav(wav)
+        except AudioError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        samples = resample_to_16k(samples, rate)
+        pieces = speech_pieces(samples)
+        if not pieces:
+            raise HTTPException(status_code=400, detail="Not enough speech to learn a voice from; read a little longer.")
+        prints = []
+        for piece in pieces:
+            try:
+                made = await run_in_threadpool(printer, level(piece))
+            except Exception:
+                continue
+            if made:
+                prints.append(list(made))
+        if not prints or not owner_voice.enroll(prints):
+            raise HTTPException(status_code=500, detail="Couldn't make a voice print from that recording.")
+        note("voice", "voice profile", 0.0, f"Learned the wearer's voice from {len(prints)} stretches", 0.0)
+        return {"url": ""}
+
     @app.post("/v1/conversations/{conversation_id}/speakers/{speaker_id}/reject")
     def speaker_reject(conversation_id: str, speaker_id: int, payload: dict = Body(default_factory=dict),
                        _: None = Depends(paired)) -> dict:
@@ -1157,7 +1223,28 @@ def register(
             if who in named:
                 mine, person = named[who]
                 line.update({"isUser": mine, "personId": person, "speakerLabelSource": "carried"})
+            else:
+                # Is this the wearer? The voice (all its sentences on this
+                # stream so far) is compared with the wearer's voice profile;
+                # only a match is marked as theirs. Nearby voices never are.
+                verdict = UNSURE
+                try:
+                    mine_print = owner_voice.centre()
+                    if mine_print is not None:
+                        verdict = owner_voice.verdict(speakers.centre_of(who), mine_print)
+                        if verdict == UNSURE and voice:
+                            verdict = owner_voice.verdict(voice, mine_print)
+                except Exception:
+                    verdict = UNSURE
+                line["voiceMatch"] = verdict
+                if verdict == YOU:
+                    line.update({"isUser": True, "personId": None, "speakerLabelSource": "auto"})
             await run_in_threadpool(_put, store, "utterance", line_id, line)
+            if voice:
+                try:
+                    keep_print(store, line_id, voice)
+                except Exception:
+                    pass
             stats["transcribed"] = stats.get("transcribed", 0) + 1
             note("transcribe", f"omi app · {engine_name()}", duration, text, duration)
             async with lock:
@@ -1247,6 +1334,47 @@ def register(
                 pass
 
 
+def _uploaded_file(content_type: str, body: bytes) -> bytes:
+    """The file in a multipart upload (the app sends one, field "file"), or
+    the body itself when it is the file."""
+    if "multipart/" not in content_type.lower():
+        return body
+    from email import policy
+    from email.parser import BytesParser
+
+    message = BytesParser(policy=policy.default).parsebytes(
+        b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body)
+    first = None
+    for part in message.iter_parts():
+        payload = part.get_payload(decode=True) or b""
+        if part.get_param("name", header="content-disposition") == "file":
+            return payload
+        first = first if first is not None else payload
+    if first is None:
+        raise HTTPException(status_code=400, detail="No file in the upload.")
+    return first
+
+
+def speech_pieces(samples: np.ndarray, rate: int = 16000, piece_seconds: float = 6.0,
+                  most: int = 10) -> list[np.ndarray]:
+    """The talking in a recording, quiet gaps taken out, cut into stretches
+    long enough for a steady voice print. Under five seconds of talking: none."""
+    frame = rate // 50   # 20 ms
+    usable = samples[: samples.size - samples.size % frame]
+    if usable.size == 0:
+        return []
+    frames = usable.reshape(-1, frame)
+    loudness = np.sqrt(np.mean(frames ** 2, axis=1))
+    floor = max(0.002, float(np.percentile(loudness, 90)) * 0.1)
+    voiced = frames[loudness >= floor].reshape(-1)
+    if voiced.size < rate * 5:
+        return []
+    size = int(rate * piece_seconds)
+    pieces = [voiced[i: i + size] for i in range(0, voiced.size, size)]
+    pieces = [p for p in pieces if p.size >= rate * 3] or [voiced]
+    return pieces[:most]
+
+
 class LiveSpeakers:
     """Tells the voices on one live stream apart, sentence by sentence.
 
@@ -1265,6 +1393,13 @@ class LiveSpeakers:
     @property
     def count(self) -> int:
         return len(self.voices)
+
+    def centre_of(self, who: int) -> list[float] | None:
+        """The average print of one voice heard on this stream."""
+        if not 0 <= who < len(self.voices):
+            return None
+        summed, _ = self.voices[who]
+        return list(summed / max(float(np.linalg.norm(summed)), 1e-9))
 
     def who(self, voice: list[float] | None) -> int:
         if not voice:

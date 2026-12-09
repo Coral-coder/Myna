@@ -363,6 +363,18 @@ class Store:
                 (kind, record_id, made_at, blob),
             )
 
+    def get_vector(self, kind: str, record_id: str) -> list[float] | None:
+        """One stored vector (a meaning-vector, or a line's voice print), or None."""
+        import array
+
+        with self._lock:
+            row = self._db.execute("SELECT vec FROM vectors WHERE kind = ? AND id = ?", (kind, record_id)).fetchone()
+        if row is None:
+            return None
+        values = array.array("f")
+        values.frombytes(row["vec"])
+        return list(values)
+
     def nearest(self, vector: list[float], kinds: tuple[str, ...], most: int = 8) -> list[tuple[float, str, str]]:
         """(similarity, kind, id) of the records closest in meaning, best first."""
         import numpy as np
