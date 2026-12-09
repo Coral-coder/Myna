@@ -38,6 +38,12 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
   final Expando<int> _pendingLiveLabels = Expando<int>();
   final Expando<(bool, String?, String?)> _confirmedLiveLabels = Expando<(bool, String?, String?)>();
 
+  /// The conversation a live label is saved under. Lines are labelled by their own ids, so while a
+  /// capture is running but no in-progress conversation has been read yet, the label still saves
+  /// (under a stand-in live id) instead of failing before it is ever sent.
+  String? _labelConversationId(String? sessionId) =>
+      speakerAssignmentConversation?.id ?? (sessionId == null ? null : 'live-capture-$sessionId');
+
   Future<bool> assignSpeakerToConversation(
     int speakerId,
     String personId,
@@ -49,8 +55,8 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
     ValueChanged<CaptureSpeakerSaveOutcome>? onSettled,
   }) async {
     if (notAPerson) return excludeSpeakerFromConversation(speakerId, segmentIds);
-    final conversationId = speakerAssignmentConversation?.id;
     final sessionId = activeCaptureSessionId;
+    final conversationId = _labelConversationId(sessionId);
     if (segmentIds.isEmpty || conversationId == null || speakerAssignmentClosed) return false;
     final actions = externalActions;
     final identity = speakerAssignmentIdentity;
@@ -118,7 +124,7 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
       if (!partialFailure) appliedCount = actions.lastSpeakerAppliedCount;
       if (speakerAssignmentClosed ||
           speakerAssignmentIdentity != identity ||
-          speakerAssignmentConversation?.id != conversationId ||
+          _labelConversationId(activeCaptureSessionId) != conversationId ||
           activeCaptureSessionId != sessionId) {
         return true;
       }
