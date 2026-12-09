@@ -536,6 +536,11 @@ def test_conversations_are_split_kept_or_discarded_and_written_up_like_omi(stt):
     # Two minutes of silence ends a conversation; one still going on is left alone.
     assert [len(group) for group in conversations.split(lines, now=base + 1000)] == [2, 2]
     assert [len(group) for group in conversations.split(lines, now=base + 420)] == [2]
+    # in_progress is the tail split leaves out: the conversation still going on.
+    assert [line["text"] for line in conversations.in_progress(lines, now=base + 420)] == \
+        ["we should move the launch to March", "agreed, I'll tell the team"]
+    # Once that tail goes quiet past the gap, there is nothing live.
+    assert conversations.in_progress(lines, now=base + 1000) == []
 
     asked = []
 

@@ -289,6 +289,41 @@ def test_listen_streams_segments_and_saves_lines(app, client):
                for line in lines)
 
 
+def test_live_conversation_serves_the_in_progress_backlog(app, client):
+    now = time.time()
+    # A conversation still going on: two lines heard a few seconds ago.
+    put(app, "utterance", "lu1", {"text": "so about the trip", "heardAt": now - 12, "duration": 2.0,
+                                  "engine": "x", "speakerName": "", "speakerId": 0, "context": "omi", "beeId": None})
+    put(app, "utterance", "lu2", {"text": "we leave on Friday", "heardAt": now - 6, "duration": 2.0,
+                                  "engine": "x", "speakerName": "", "speakerId": 0, "context": "omi", "beeId": None})
+
+    read = client.get("/v1/conversations/live", headers=AUTH).json()
+    assert read["v3"] is True
+    convo = read["conversation"]
+    assert convo is not None
+    assert convo["status"] == "in_progress" and convo["tile_state"] == "live"
+    assert convo["finished_at"] is None and convo["started_at"]
+    texts = [seg["text"] for seg in convo["transcript_segments"]]
+    # The backlog heard before opening is there, not only what comes after.
+    assert "so about the trip" in texts and "we leave on Friday" in texts
+
+    # Opening it by id rebuilds the same live conversation (so the page keeps it).
+    again = client.get(f"/v1/conversations/{convo['id']}", headers=AUTH)
+    assert again.status_code == 200
+    assert again.json()["id"] == convo["id"] and again.json()["status"] == "in_progress"
+
+
+def test_no_live_conversation_when_nothing_is_being_said(app, client):
+    now = time.time()
+    # The last thing heard is well past the silence gap: nothing live.
+    put(app, "utterance", "old1", {"text": "that was earlier", "heardAt": now - 4000, "duration": 2.0,
+                                   "engine": "x", "speakerName": "", "speakerId": 0, "context": "omi", "beeId": None})
+    read = client.get("/v1/conversations/live", headers=AUTH).json()
+    assert read["v3"] is True and read["conversation"] is None
+    # An unknown live id is simply gone, not a crash.
+    assert client.get("/v1/conversations/live-1", headers=AUTH).status_code == 404
+
+
 def test_listen_resamples_8khz_pcm(app, client):
     pcm = (np.clip(speech_and_silence(8000), -1, 1) * 32767).astype("<i2").tobytes()
     with client.websocket_connect("/v4/listen?sample_rate=8000&codec=pcm8", headers=AUTH) as ws:
@@ -489,7 +524,7 @@ def test_conversation_list_leaves_transcripts_to_the_detail(app, client):
 
 def test_live_and_noise_counts_are_not_taken_for_conversation_ids(app, client):
     a_conversation(app)
-    assert client.get("/v1/conversations/live", headers=AUTH).json() == {"v3": False, "conversation": None}
+    assert client.get("/v1/conversations/live", headers=AUTH).json() == {"v3": True, "conversation": None}
     counts = client.get("/v1/conversations/hidden-noise-counts?start_date=2026-12-01T00:00:00Z"
                         "&end_date=2026-12-07T00:00:00Z&tz=America/New_York", headers=AUTH)
     assert counts.status_code == 200 and counts.json() == {"days": []}
