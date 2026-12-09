@@ -25,6 +25,7 @@ from difflib import SequenceMatcher
 from typing import Callable
 
 from .blend import vocabulary
+from .owner_voice import speaker_tags
 from .store import Store
 
 Generate = Callable[[str, str, int], str]
@@ -69,7 +70,7 @@ STRUCTURE = """You are writing the canonical note for one conversation, for the 
 Return one JSON object and nothing else:
 {"title": "...", "gist": "...", "overview": "...", "emoji": "one emoji", "category": "...",
  "sections": [{"heading": "...", "bullets": ["...", "..."]}],
- "action_items": [{"description": "...", "owner": "", "due_at": "", "context": ""}],
+ "action_items": [{"description": "...", "owner": "", "due_at": "", "context": "", "said_by": "you"}],
  "events": [{"title": "...", "start": "YYYY-MM-DDTHH:MM", "duration_minutes": 30}]}
 
 NOTE BODY
@@ -82,8 +83,11 @@ FACTUAL FIDELITY
 - Nearby speech and media playback (lines marked audiobook, music, tv, podcast) are not the owner's activity. Do not attribute them to the owner.
 - Keep separate threads, people, companies and products separate. Do not infer a new person or relationship from an ambiguous pronoun. Do not turn a joke into a fact.
 - Do not complete clipped amounts or guess names, units or identities. Keep estimates approximate and disagreement visible.
-- The owner is the one wearing the microphone, so their own words are usually the unlabelled lines. Write about the owner as "you" (never a device, app or source name such as "Omi" or "Bee", and never "the owner said").
-- Never write "Speaker 1", "Speaker N" or similar. Use a real name when the transcript gives one; otherwise say "someone said" or state the fact without a speaker.
+- Write about the owner as "you" (never a device, app or source name such as "Omi" or "Bee", and never "the owner said").
+- Never write "Speaker 1", "Voice A", "Nearby voice B" or similar labels. Use a real name when the transcript gives one; otherwise say "someone nearby said" or state the fact without a speaker.
+
+WHO SAID WHAT
+SPEAKER_RULES
 - Preserve proper nouns, numbers and dates exactly as said; never "correct" an uncertain name.
 
 TITLE, GIST, OVERVIEW, CATEGORY
@@ -92,7 +96,8 @@ TITLE, GIST, OVERVIEW, CATEGORY
 - category: exactly one of: CATEGORY_LIST
 
 ACTION ITEMS
-- Only tasks the owner committed to or was directly asked to do, including "remind me to ..." and "don't let me forget ...". Other people's tasks are not the owner's.
+- Only tasks the owner committed to in their own words, or a request made directly to the owner that the owner agreed to in their own words, including "remind me to ..." and "don't let me forget ...". Other people's tasks, plans and chores are not the owner's, even when the owner could overhear them.
+- said_by: "you" when the commitment is in the owner's own line, "other" otherwise. Only "you" items are kept.
 - description: timeless, specific, verb-led, at most 15 words, with no timing in it. A simple task like "Buy milk" is complete as it is.
 - owner: the actual name when known, else empty. context: one line of why or detail.
 - Leave due_at empty by default. Set it only when a specific calendar date was explicitly committed to; a date merely discussed goes in context. Never invent an hour.
@@ -107,7 +112,7 @@ MEMORIES = """You are an expert memory curator. Extract a few high-quality, genu
 
 For every candidate, ask in order:
 Q1: Is this wisdom or advice FROM someone else that NAME can learn from? Then it is "interesting". Include who said it, in the form "Source: actionable insight".
-Q2: Is this a fact ABOUT NAME: their opinions, realisations, preferences, dislikes, projects, plans, or the people they know? Then it is "system".
+Q2: Is this a fact ABOUT NAME, from NAME's own lines or said directly about NAME: their opinions, realisations, preferences, dislikes, projects, plans, or the people they know? Then it is "system". What other people say about themselves is about them, not NAME.
 Otherwise do not extract it. NAME's own realisations and opinions are never "interesting".
 
 RULES
@@ -115,6 +120,7 @@ RULES
 - Each memory is one concise, specific sentence that will still be true and useful months from now.
 - Do not extract: trivial preferences ("likes coffee"), generic activities ("attended a meeting", "went to the gym"), common knowledge ("exercise is good for health"), one-off events and scheduling ("meeting with Jamie on Thursday"), or anything already covered by the existing memories below, even reworded.
 - Anything only heard from nearby media (audiobook, music, tv, podcast) is not about NAME.
+SPEAKER_RULES
 - At most two "interesting" and two "system" memories. Most conversations yield none; an empty list is the right answer when nothing qualifies.
 
 Return one JSON object and nothing else: {"memories": [{"content": "...", "category": "system"}]}"""
@@ -158,16 +164,36 @@ def in_progress(lines: list[dict], now: float, gap: float = GAP_SECONDS) -> list
     return current
 
 
-def transcript_text(lines: list[dict], names: dict[str, str]) -> str:
+# How to read the speaker tags, for the note and the memories. With the
+# wearer's voice known, every line says whose it is.
+KNOWN_VOICE = """- Lines starting "You:" are the owner's own words; nothing else is. Lines starting with a name, or "Nearby voice A", "Nearby voice B" and so on, are other people near the owner. "Unclear voice" lines can't be told apart: never treat them as the owner's.
+- The microphone hears everyone nearby. What other people say (their opinions, plans, chores, stories, requests to each other) is theirs, not the owner's: never write it as something the owner said, thinks, plans or must do. If the owner only overheard a conversation, say so ("people nearby talked about ..."), and it gives the owner no action items.
+- If no line starts "You:", the owner said nothing here: there are no action items, and nothing is the owner's view or plan."""
+
+# Without it: labels only, and no voice is assumed to be the wearer's.
+UNKNOWN_VOICE = """- Lines starting "You:" are the owner's own words. Lines starting with a name, or "Voice A", "Voice B" and so on, are separate voices; which one (if any) is the owner isn't known. Unmarked lines may be the owner or someone nearby.
+- The microphone hears everyone nearby. Don't assume a line is the owner's: write "someone said" unless it starts "You:" or is plainly first-person from the owner (the owner's own name, "remind me", "note to self").
+- Only take an action item from a "You:" line or a plain "remind me / I need to / I'll" commitment in a conversation with a single voice. When several voices talk, a task in one of them is that person's, not the owner's."""
+
+
+def speaker_rules(known: bool) -> str:
+    return KNOWN_VOICE if known else UNKNOWN_VOICE
+
+
+def transcript_text(lines: list[dict], names: dict[str, str], store: Store | None = None) -> str:
+    return _tagged(lines, names, store)[0]
+
+
+def _tagged(lines: list[dict], names: dict[str, str], store: Store | None) -> tuple[str, bool, bool]:
+    """The transcript with whose each line is, whether the wearer's voice is
+    known, and whether any line is the wearer's."""
+    tags, known = speaker_tags(store, lines, names)
     out = []
-    for line in lines:
+    for line, who in zip(lines, tags):
         kind = line.get("context") or ""
         tag = f" ({kind})" if kind in MEDIA_CONTEXTS else ""
-        who = line.get("speakerName") or names.get(line.get("speaker", ""), "")
-        if who.lower().startswith("speaker "):
-            who = ""  # an unnamed voice, not a name
         out.append(f"[{_clock(line['at'])}]{tag} {who + ': ' if who else ''}{line.get('text', '')}")
-    return "\n".join(out)
+    return "\n".join(out), known, "You" in tags
 
 
 def density(words: int) -> str:
@@ -216,9 +242,15 @@ def _same(a: str, b: str) -> bool:
 
 
 def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_memories: list[str],
-            owner: str, write: Generate, cheap: Generate | None = None, known_words: list[str] | None = None) -> dict:
+            owner: str, write: Generate, cheap: Generate | None = None, known_words: list[str] | None = None,
+            store: Store | None = None) -> dict:
     """One conversation, from its transcript lines to a finished record."""
-    text = transcript_text(lines, names)
+    text, voice_known, wearer_spoke = _tagged(lines, names, store)
+    rules = speaker_rules(voice_known)
+    # With the wearer's voice known and none of their own lines in it, the
+    # conversation was only overheard: nothing in it is theirs to do or a fact
+    # about them, whatever the writer makes of it.
+    overheard = voice_known and not wearer_spoke
     spoken = " ".join(line.get("text", "") for line in lines)
     words = len(spoken.split())
     started, ended = lines[0]["at"], lines[-1]["at"] + float(lines[-1].get("duration") or 0)
@@ -233,7 +265,8 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
         record["title"] = "Discarded: nothing worth keeping"
         return record
 
-    instructions = STRUCTURE.replace("CATEGORY_LIST", ", ".join(CATEGORIES)).replace("DENSITY", density(words))
+    instructions = (STRUCTURE.replace("CATEGORY_LIST", ", ".join(CATEGORIES)).replace("DENSITY", density(words))
+                    .replace("SPEAKER_RULES", rules))
     when = f"The conversation took place on {_clock(started, '%A %d %B %Y')} from {_clock(started)} to {_clock(ended)}."
     if known_words:
         when += ("\nSpellings of names and terms this person uses, for spelling only: use one only where the "
@@ -251,8 +284,11 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
             record["sections"].append({"heading": str(section.get("heading") or ""),
                                        "bullets": [str(b) for b in section["bullets"] if b][:12]})
     for item in note.get("action_items") or []:
-        if isinstance(item, dict) and str(item.get("description") or "").strip():
-            record["actionItems"].append({key: str(item.get(key) or "") for key in ("description", "owner", "due_at", "context")})
+        if overheard or not isinstance(item, dict) or not str(item.get("description") or "").strip():
+            continue
+        if str(item.get("said_by") or "you").strip().lower() not in {"you", "owner", "me"}:
+            continue   # someone else's task
+        record["actionItems"].append({key: str(item.get(key) or "") for key in ("description", "owner", "due_at", "context")})
     for event in note.get("events") or []:
         if isinstance(event, dict) and event.get("title") and re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", str(event.get("start") or "")):
             record["events"].append({"title": str(event["title"]), "start": str(event["start"])[:16],
@@ -262,7 +298,7 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
     if len(text) >= 25 and words >= 5:
         existing = "\n".join(f"- {memory}" for memory in known_memories[:80]) or "(none yet)"
         try:
-            found = _json(write(MEMORIES.replace("NAME", owner or "the wearer"),
+            found = _json(write(MEMORIES.replace("SPEAKER_RULES", rules).replace("NAME", owner or "the wearer"),
                                 f"EXISTING MEMORIES (do not repeat):\n{existing}\n\nCONVERSATION:\n{text[:20000]}\n\nJSON:", 500))
         except Exception:
             found = {}
@@ -273,6 +309,8 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
             content = str(memory.get("content") or "").strip()
             kind = str(memory.get("category") or "system").lower()
             kind = kind if kind in counts else "system"
+            if overheard and kind == "system":
+                continue   # nothing the wearer said, so nothing about them
             if (len(content) < 12 or counts[kind] >= 2 or re.search(r"\bspeaker \d", content.lower())
                     or any(_same(content, old) for old in known_memories)
                     or any(_same(content, new["content"]) for new in record["memories"])):
@@ -312,12 +350,12 @@ def run_pending(store: Store, write: Generate, cheap: Generate | None, now: floa
         progress(f"Writing up the conversation from {_clock(start)}…")
         songs = [song for song in store.browse("song", limit=300) if start - 60 <= song["at"] <= end + 60]
         try:
-            record = process(group, names, songs, known, owner, write, cheap, vocabulary(store))
+            record = process(group, names, songs, known, owner, write, cheap, vocabulary(store), store)
         except Exception as error:
             # Keep it, marked, and move on to the next one; it can be retried.
             spoken = " ".join(line.get("text", "") for line in group)
             record = {"startedAt": start, "endedAt": end, "words": len(spoken.split()),
-                      "transcript": transcript_text(group, names)[:60000], "failed": str(error)[:300],
+                      "transcript": transcript_text(group, names, store)[:60000], "failed": str(error)[:300],
                       "discarded": False, "title": "Couldn't write this up", "gist": "", "overview": "",
                       "emoji": "", "category": "other", "sections": [], "actionItems": [], "events": [],
                       "memories": [], "songs": []}
@@ -344,7 +382,7 @@ def retry_failed(store: Store, write: Generate, cheap: Generate | None, now: flo
         lines.reverse()
         songs = [song for song in store.browse("song", limit=300) if start - 60 <= song["at"] <= end + 60]
         try:
-            record = process(lines, names, songs, known, owner, write, cheap, vocabulary(store))
+            record = process(lines, names, songs, known, owner, write, cheap, vocabulary(store), store)
         except Exception:
             continue
         store.sync(0, [{"kind": "conversation", "id": row["id"], "updated_at": now, "deleted": False, "data": record}])

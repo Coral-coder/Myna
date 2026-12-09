@@ -18,7 +18,10 @@ CONDENSE = (
     "You are condensing one stretch of a person's day, from a transcript of what was heard around them. "
     "Write a few plain sentences: what was going on, who was involved, what was decided or promised, and any "
     "facts worth keeping (names, times, places, numbers). Leave out filler, and anything marked as media "
-    "(audiobook, music, tv, podcast) except to note that it was playing. Do not invent anything."
+    "(audiobook, music, tv, podcast) except to note that it was playing. Do not invent anything. "
+    "Lines marked \"You:\" are the person's own words; lines marked with a name or as a nearby or other "
+    "voice are people around them. Never present what someone nearby said as the person's own words, "
+    "plans or tasks."
 )
 
 WRITE = (
@@ -97,15 +100,20 @@ def gather(store: Store, day: str) -> dict:
     }
 
 
-def stretches(lines: list[dict], size: int = 6000) -> list[str]:
-    """The day's transcript cut into pieces a model can read in one go."""
+def stretches(lines: list[dict], size: int = 6000, store: Store | None = None) -> list[str]:
+    """The day's transcript cut into pieces a model can read in one go, each
+    line marked with whose it is ("You", a name, or a nearby voice)."""
+    from .owner_voice import speaker_tags
+
     names: dict[str, str] = {}
+    if store is not None:
+        names = {p["id"]: p.get("name", "") for p in store.browse("person", limit=1000)}
+    tags, _known = speaker_tags(store, lines, names)
     pieces: list[str] = []
     current = ""
-    for line in lines:
+    for line, who in zip(lines, tags):
         kind = line.get("context") or ""
         tag = f" ({kind})" if kind and kind != "conversation" else ""
-        who = line.get("speakerName") or names.get(line.get("speaker", ""), "")
         text = f"[{_clock(line['at'])}]{tag} {who + ': ' if who else ''}{line.get('text', '')}\n"
         if current and len(current) + len(text) > size:
             pieces.append(current)
@@ -122,7 +130,7 @@ def summarize(store: Store, day: str, condense: Generate, write: Generate, progr
     if not material["lines"] and not material["notes"] and not material["talks"]:
         return ""
     parts: list[str] = []
-    pieces = stretches(material["lines"])
+    pieces = stretches(material["lines"], store=store)
     for index, piece in enumerate(pieces):
         progress(f"Reading the day ({index + 1} of {len(pieces)})…")
         first = piece.split("]", 1)[0].lstrip("[")
