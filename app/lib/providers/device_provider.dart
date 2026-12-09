@@ -128,6 +128,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       await ServiceManager.instance().device.disconnectDevice(id, userInitiated: true);
     },
     connect: _connectSwitchedDevice,
+    scan: () async {
+      final service = ServiceManager.instance().device;
+      if (service.status == DeviceServiceStatus.ready) await service.discover(timeout: 4);
+    },
   );
 
   /// Makes [device] the active wearable and connects it, letting the other go.
@@ -157,6 +161,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   void markDisconnectIntentional(String deviceId) {
+    // Letting a device go on purpose ends any search for another one.
+    deviceSwitcher.stopLooking();
     // A marker belongs to the connected episode. An already-down action
     // still retires capture below, but has no later disconnect to classify.
     if (connectedDevice?.id.toUpperCase() == deviceId.toUpperCase()) {
@@ -1156,6 +1162,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       Logger.debug('initiateConnection ($caller): blocked until stale bond recovery');
       return;
     }
+
+    // With an Omi and a Bee both remembered, use whichever one is on: if the
+    // active one doesn't connect soon, Myna switches to the other.
+    if (pairedDeviceId.isNotEmpty && !isConnected) deviceSwitcher.watchForAnotherDevice();
 
     // Arm recovery even if native restoration connected before the home frame.
     if (pairedDeviceId.isNotEmpty && SharedPreferencesUtil().btDevice.locator?.kind == TransportKind.bluetooth) {

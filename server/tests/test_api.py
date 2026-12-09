@@ -2224,3 +2224,45 @@ def test_omi_stt_websocket_rejects_a_bad_secret(stt):
             raise AssertionError("should have been rejected")
     except WSD:
         pass
+
+
+def test_purge_history_once_clears_history_and_keeps_the_rest(tmp_path):
+    import time
+
+    from myna_server.store import Store
+
+    store = Store(tmp_path / "myna.db")
+    store.sync(0, [
+        {"kind": "utterance", "id": "u1", "updated_at": 1, "data": {"text": "old words", "heardAt": 1}},
+        {"kind": "conversation", "id": "c1", "updated_at": 1, "data": {"title": "old chat", "startedAt": 1}},
+        {"kind": "note", "id": "n1", "updated_at": 1, "data": {"title": "old note", "startedAt": 1}},
+        {"kind": "daily", "id": "d1", "updated_at": 1, "data": {"day": 1, "text": "old day"}},
+        {"kind": "memory", "id": "m1", "updated_at": 1, "data": {"text": "keep me", "createdAt": 1}},
+        {"kind": "item", "id": "i1", "updated_at": 1, "data": {"text": "a task", "createdAt": 1}},
+    ])
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(b"x")
+    clip_id = store.add_clip(1.0, 2.0, str(clip))
+    store.add_transcript(clip_id, "m", "old words", 0.1)
+    cursor = store.sync(0, [])["cursor"]
+
+    assert store.purge_history_once("clean") == [str(clip)]
+    for kind in ("utterance", "conversation", "note", "daily"):
+        assert store.browse(kind) == []
+    assert [r["id"] for r in store.browse("memory")] == ["m1"]
+    assert [r["id"] for r in store.browse("item")] == ["i1"]
+    assert store.clips_since(0) == []
+    # A phone that syncs hears about the deletions, with no old text left in them.
+    changes = store.sync(cursor, [])["changes"]
+    assert {(c["kind"], c["id"]) for c in changes} == {("utterance", "u1"), ("conversation", "c1"),
+                                                       ("note", "n1"), ("daily", "d1")}
+    assert all(c["deleted"] and c["data"] is None for c in changes)
+    # An old copy pushed back from a phone doesn't bring it back.
+    store.sync(0, [{"kind": "utterance", "id": "u1", "updated_at": 5, "data": {"text": "old words", "heardAt": 1}}])
+    assert store.browse("utterance") == []
+
+    # Only once: what's heard afterwards is kept.
+    store.sync(0, [{"kind": "utterance", "id": "u2", "updated_at": time.time() + 10,
+                    "data": {"text": "new words", "heardAt": time.time()}}])
+    assert store.purge_history_once("clean") is None
+    assert [r["id"] for r in store.browse("utterance")] == ["u2"]

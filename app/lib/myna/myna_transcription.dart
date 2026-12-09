@@ -42,4 +42,19 @@ abstract final class MynaTranscription {
       Logger.debug('Myna: could not set transcription to the Myna Server: $e');
     }
   }
+
+  /// Dec 2026 clean start: the Myna Server clears its old conversations and
+  /// transcripts once; this clears the phone's saved copy of that list once,
+  /// so the old ones don't show until the next refresh. Never throws.
+  static void cleanStartOnce() {
+    try {
+      final prefs = SharedPreferencesUtil();
+      if (prefs.mynaCleanStartDone) return;
+      prefs.cachedConversations = const [];
+      prefs.mynaCleanStartDone = true;
+      Logger.debug('Myna: cleared the saved conversation list for the clean start');
+    } catch (e) {
+      Logger.debug('Myna: could not clear the saved conversation list: $e');
+    }
+  }
 }

@@ -34,6 +34,13 @@ def main() -> None:
         print(config.token)
         return
     store = Store(data_dir() / "myna.db")
+    # Dec 2026: Shellz asked for a clean start. Her old transcripts,
+    # conversations and recordings are cleared once; everything from here on is kept.
+    for path in store.purge_history_once("clean-start-2026-12") or []:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
     transcriber, writer, voices = WhisperTranscriber(config), LlamaWriter(config), Voices()
     transcriber.essential = True  # the main recognizer is never unloaded to make room
     helper, summarizer = LlamaWriter(config, "helper"), LlamaWriter(config, "summary")

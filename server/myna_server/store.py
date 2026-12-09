@@ -9,6 +9,7 @@ Deleted records are kept, marked deleted, so nothing is lost by mistake.
 from __future__ import annotations
 
 import json
+import time
 import sqlite3
 import threading
 from pathlib import Path
@@ -284,6 +285,40 @@ class Store:
                 ).fetchall()
                 out.append({"at": clip["at"], "seconds": clip["seconds"], "texts": [dict(t) for t in texts]})
         return out
+
+    # What "history" means for the one-time clean start: what was heard and
+    # what was written up from it. Memories, tasks, people, songs and chat stay.
+    HISTORY_KINDS = ("utterance", "conversation", "note", "daily")
+
+    def purge_history_once(self, marker: str) -> list[str] | None:
+        """Clear every saved transcript, conversation, note and daily summary,
+        and the received audio with its model transcripts, once per `marker`.
+        Records are marked deleted with their content blanked, so a phone that
+        syncs drops them too. Returns the audio file paths to delete, or None
+        if this purge already ran."""
+        key = f"purged:{marker}"
+        with self._lock, self._db:
+            if self._db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone():
+                return None
+            seq = self._cursor()
+            now = time.time()
+            marks = ",".join("?" * len(self.HISTORY_KINDS))
+            rows = self._db.execute(
+                f"SELECT kind, id FROM records WHERE kind IN ({marks}) AND deleted = 0", self.HISTORY_KINDS
+            ).fetchall()
+            for row in rows:
+                seq += 1
+                self._db.execute(
+                    "UPDATE records SET deleted = 1, data = '{}', search = '', updated_at = ?, seq = ? "
+                    "WHERE kind = ? AND id = ?",
+                    (now, seq, row["kind"], row["id"]),
+                )
+            self._db.execute(f"DELETE FROM vectors WHERE kind IN ({marks})", self.HISTORY_KINDS)
+            paths = [r["path"] for r in self._db.execute("SELECT path FROM clips").fetchall()]
+            self._db.execute("DELETE FROM transcripts")
+            self._db.execute("DELETE FROM clips")
+            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, str(now)))
+        return paths
 
     def drop_clips_before(self, before: float) -> list[str]:
         """Forget clips older than `before`; returns their file paths to delete."""

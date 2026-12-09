@@ -665,6 +665,11 @@ class SharedPreferencesUtil {
 
   set mynaTranscriptionDefaulted(bool value) => saveBool('mynaTranscriptionDefaulted', value);
 
+  /// Whether the one-time clean start (Dec 2026) has cleared the phone's copy of old conversations.
+  bool get mynaCleanStartDone => getBool('mynaCleanStartDone');
+
+  set mynaCleanStartDone(bool value) => saveBool('mynaCleanStartDone', value);
+
   Future<void> _saveBtDevices(List<BtDevice> devices) =>
       saveStringList('btDevices', devices.map((device) => jsonEncode(device.toJson())).toList());
 
