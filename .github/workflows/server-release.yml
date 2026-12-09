@@ -40,7 +40,7 @@ jobs:
       - name: Test the worker
         working-directory: server
         run: |
-          pip install -q fastapi uvicorn httpx numpy pytest pynacl qrcode
+          pip install -q fastapi uvicorn websockets httpx numpy pytest pynacl qrcode
           python -m pytest -q tests
           python tests/check_llama_flags.py
 
