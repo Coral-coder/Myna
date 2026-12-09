@@ -1555,6 +1555,28 @@ def create_app(
         note("generate", writer.name, time.perf_counter() - began, f"Omi chat: {question} → {result['reply']}")
         return result
 
+    def live_speech_check():
+        """The speech detector for live audio, when the speech check is on."""
+        if not config.speech_gate:
+            return None
+        detect = getattr(app.state, "speech_seconds", None)
+        if detect is not None:
+            return detect
+        if partner_for is None:
+            return None
+        from .sidecar import helper as side
+
+        return lambda samples: side.call("vad", samples, timeout=60, wait=10)
+
+    def live_voice_print():
+        """The voice print model for live audio, when speaker separation is on."""
+        if not config.speakers:
+            return None
+        made = getattr(app.state, "voice_print", None)
+        if made is not None:
+            return made
+        return voices.print_of if voices is not None else None
+
     omi_api.register(
         app,
         store=store,
@@ -1569,6 +1591,8 @@ def create_app(
         stats=stats,
         tracker=tracker,
         generate=writer.generate,
+        speech_seconds=live_speech_check,
+        voice_print=live_voice_print,
     )
 
     # -- the dashboard: what the models are doing and how the computer is doing -----------

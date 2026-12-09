@@ -104,7 +104,9 @@ def segments_for(store: Store, record: dict) -> list[dict]:
         if not text:
             continue
         began = max(0.0, float(line["at"]) - start)
-        out.append({"id": str(line["id"]), "text": text, "speaker": "SPEAKER_00", "speaker_id": 0,
+        who = line.get("speakerId")
+        who = who if isinstance(who, int) and who >= 0 else 0
+        out.append({"id": str(line["id"]), "text": text, "speaker": f"SPEAKER_{who:02d}", "speaker_id": who,
                     "is_user": False, "start": round(began, 2),
                     "end": round(began + float(line.get("duration") or 0), 2)})
     if not out and record.get("transcript"):
@@ -371,6 +373,8 @@ def register(
     language: Callable[[], str] = lambda: "en",
     tracker=None,
     generate: Callable[[str, str, int], str] | None = None,
+    speech_seconds: Callable[[], Callable[[np.ndarray], float] | None] = lambda: None,
+    voice_print: Callable[[], Callable[[np.ndarray], list[float]] | None] = lambda: None,
 ) -> None:
     """Add the Omi app's routes to the server."""
 
@@ -898,23 +902,51 @@ def register(
         announced = {row["id"] for row in store.browse("conversation", limit=20)}
         lock = asyncio.Lock()
 
+        speakers = LiveSpeakers()
+
         async def send_utterance(utt: np.ndarray) -> None:
             duration = len(utt) / omi_stt.RATE
             start, end = elapsed["s"], elapsed["s"] + duration
             elapsed["s"] = end
-            text = (await run_in_threadpool(hear, level(utt))).strip()
+            loud = level(utt)
+            # The same speech check the server uses on clips: a stretch the
+            # pause detector let through that holds no real speech (a breath,
+            # a rustle, boosted room noise) isn't transcribed, so the
+            # recognizer can't "hear" a stray "yeah" in it.
+            detect = speech_seconds()
+            if detect is not None:
+                try:
+                    if await run_in_threadpool(detect, loud) < 0.2:
+                        stats["no_speech"] = stats.get("no_speech", 0) + 1
+                        return
+                except Exception:
+                    pass  # fails open: transcribe anyway
+            # Transcribe and take the voice print side by side.
+            printer = voice_print()
+            heard_job = run_in_threadpool(hear, loud)
+            print_job = run_in_threadpool(printer, loud[: omi_stt.RATE * 30]) \
+                if printer is not None and duration >= LiveSpeakers.SHORTEST else None
+            text = (await heard_job).strip()
+            voice: list[float] = []
+            if print_job is not None:
+                try:
+                    voice = await print_job
+                except Exception:
+                    voice = []
             if not text:
                 return
+            who = speakers.who(voice)
             heard_at = opened + start
             line_id = f"omi-{uuid.uuid4().hex}"
             await run_in_threadpool(_put, store, "utterance", line_id, {
                 "text": text, "heardAt": heard_at, "duration": round(duration, 2), "engine": engine_name(),
-                "speakerName": "", "context": "omi", "beeId": None})
+                "speakerName": f"Speaker {who + 1}" if speakers.count > 1 else "", "speakerId": who,
+                "context": "omi", "beeId": None})
             stats["transcribed"] = stats.get("transcribed", 0) + 1
             note("transcribe", f"omi app · {engine_name()}", duration, text, duration)
             async with lock:
-                await websocket.send_text(json.dumps([{"id": line_id, "text": text, "speaker": "SPEAKER_00",
-                                                       "speaker_id": 0, "is_user": False,
+                await websocket.send_text(json.dumps([{"id": line_id, "text": text, "speaker": f"SPEAKER_{who:02d}",
+                                                       "speaker_id": who, "is_user": False,
                                                        "start": round(start, 2), "end": round(end, 2)}]))
 
         async def watch() -> None:
@@ -980,6 +1012,51 @@ def register(
                 await websocket.close()
             except Exception:
                 pass
+
+
+class LiveSpeakers:
+    """Tells the voices on one live stream apart, sentence by sentence.
+
+    Each sentence's voice print is compared with the voices heard so far on
+    this stream: close enough to one of them, it's that speaker (and that
+    speaker's print is refined); otherwise it's a new speaker. A sentence too
+    short to print reliably goes to whoever spoke last."""
+
+    SHORTEST = 1.0      # seconds of audio below which a print isn't trusted
+    SAME = 0.45         # cosine similarity at or above which two prints are one voice
+
+    def __init__(self) -> None:
+        self.voices: list[tuple[np.ndarray, int]] = []   # (summed unit prints, how many)
+        self.last = 0
+
+    @property
+    def count(self) -> int:
+        return len(self.voices)
+
+    def who(self, voice: list[float] | None) -> int:
+        if not voice:
+            return self.last
+        heard = np.asarray(voice, dtype=np.float32)
+        size = float(np.linalg.norm(heard))
+        if size <= 0:
+            return self.last
+        heard = heard / size
+        best, closest = -1, -1.0
+        for index, (summed, _) in enumerate(self.voices):
+            centre = summed / max(float(np.linalg.norm(summed)), 1e-9)
+            if centre.shape != heard.shape:
+                continue
+            similarity = float(np.dot(centre, heard))
+            if similarity > closest:
+                best, closest = index, similarity
+        if best >= 0 and closest >= self.SAME:
+            summed, many = self.voices[best]
+            self.voices[best] = (summed + heard, many + 1)
+        else:
+            self.voices.append((heard.copy(), 1))
+            best = len(self.voices) - 1
+        self.last = best
+        return best
 
 
 class Decoder:

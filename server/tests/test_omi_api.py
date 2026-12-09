@@ -631,3 +631,64 @@ def test_listen_boosts_a_quiet_stream_when_asked(app, client):
         ws.send_bytes(pcm)
         segments = json.loads(ws.receive_text())
         assert segments and segments[0]["text"].startswith("heard ")
+
+
+def test_live_speakers_tell_two_voices_apart():
+    from myna_server.omi_api import LiveSpeakers
+
+    rng = np.random.default_rng(1)
+    first, second = rng.normal(size=256), rng.normal(size=256)
+    near = lambda v: list(v + rng.normal(scale=0.3, size=256))
+    speakers = LiveSpeakers()
+    order = [speakers.who(near(first)), speakers.who(near(second)), speakers.who(near(first)),
+             speakers.who([]), speakers.who(near(second))]
+    assert order == [0, 1, 0, 0, 1]
+    assert speakers.count == 2
+
+
+def two_voices():
+    """Two sentences with a pause after each, as a live stream."""
+    rate = 16000
+    t = np.arange(rate * 2, dtype=np.float32)
+    low = 0.1 * np.sin(2 * np.pi * 150 * t / rate)
+    high = 0.1 * np.sin(2 * np.pi * 400 * t / rate)
+    gap = np.zeros(rate, dtype=np.float32)
+    return np.concatenate([low, gap, high, gap]).astype(np.float32)
+
+
+def test_listen_labels_each_voice(app, client):
+    def print_of(samples):
+        # A stand-in voice model: the pitch of the clip decides the voice.
+        spectrum = np.abs(np.fft.rfft(samples[:16000]))
+        return [1.0, 0.0] if int(np.argmax(spectrum)) < 250 else [0.0, 1.0]
+
+    app.state.voice_print = print_of
+    pcm = (np.clip(two_voices(), -1, 1) * 32767).astype("<i2").tobytes()
+    with client.websocket_connect("/v4/listen?sample_rate=16000&codec=pcm16", headers=AUTH) as ws:
+        ws.send_bytes(pcm)
+        first = json.loads(ws.receive_text())[0]
+        second = json.loads(ws.receive_text())[0]
+    assert (first["speaker"], first["speaker_id"]) == ("SPEAKER_00", 0)
+    assert (second["speaker"], second["speaker_id"]) == ("SPEAKER_01", 1)
+    saved = {line["id"]: line for line in app.state.store.browse("utterance", limit=10)}
+    assert saved[second["id"]]["speakerId"] == 1 and saved[second["id"]]["speakerName"] == "Speaker 2"
+
+
+def test_listen_skips_a_stretch_with_no_speech(app, client):
+    app.state.speech_seconds = lambda samples: 0.0   # the detector finds no speech at all
+    pcm = (np.clip(speech_and_silence(), -1, 1) * 32767).astype("<i2").tobytes()
+    with client.websocket_connect("/v4/listen?sample_rate=16000&codec=pcm16", headers=AUTH) as ws:
+        ws.send_bytes(pcm)
+        ws.send_text(json.dumps({"type": "CloseStream"}))
+    assert not app.state.store.browse("utterance", limit=10)
+
+
+def test_conversation_segments_keep_their_speakers(app):
+    put(app, "utterance", "u-a", {"text": "Hi there", "heardAt": 1_700_000_005.0, "duration": 1.0,
+                                  "engine": "x", "speakerName": "", "speakerId": 0, "context": "omi", "beeId": None})
+    put(app, "utterance", "u-b", {"text": "Hello", "heardAt": 1_700_000_007.0, "duration": 1.0,
+                                  "engine": "x", "speakerName": "Speaker 2", "speakerId": 1, "context": "omi",
+                                  "beeId": None})
+    record = {"startedAt": 1_700_000_000.0, "endedAt": 1_700_000_060.0}
+    segments = omi_api.segments_for(app.state.store, record)
+    assert [(s["speaker"], s["speaker_id"]) for s in segments] == [("SPEAKER_00", 0), ("SPEAKER_01", 1)]
