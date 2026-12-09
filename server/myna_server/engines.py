@@ -125,6 +125,42 @@ def _speech_name(model: str) -> str:
     return model.removeprefix("sherpa:") if model.startswith("sherpa:") else f"whisper-{model}"
 
 
+def sherpa_has_cuda() -> bool:
+    """Whether the installed sherpa-onnx is a CUDA (graphics-card) build.
+
+    The plain PyPI wheel is processor-only; the graphics-card build carries a
+    "+cuda" local version tag (it is installed from k2-fsa's own index, not
+    PyPI). We read the installed version rather than ask onnxruntime, because
+    sherpa-onnx bundles its own runtime and importing it here (in the main
+    worker, beside Whisper's libraries) is what the helper process avoids."""
+    from importlib import metadata
+
+    try:
+        return "cuda" in metadata.version("sherpa-onnx").lower()
+    except Exception:
+        return False
+
+
+def sherpa_provider(config: Config) -> str:
+    """The onnxruntime provider a sherpa model should use: "cuda" only when the
+    settings ask for the graphics card AND a CUDA build is installed, so a
+    missing CUDA build quietly stays on the processor instead of failing."""
+    wants_gpu = config.stt_device in ("gpu", "cuda")
+    return "cuda" if wants_gpu and sherpa_has_cuda() else "cpu"
+
+
+def _sherpa_files(key: str, provider: str):
+    """(family, repo, files, seconds-per-pass) for a sherpa model, choosing the
+    graphics-card fileset (fp16 encoder) when it runs on the card and one
+    exists, else the int8 files."""
+    from .catalog import SHERPA, SHERPA_GPU
+
+    family, repo, files, step = SHERPA[key]
+    if provider == "cuda" and key in SHERPA_GPU:
+        repo, files = SHERPA_GPU[key]
+    return family, repo, files, step
+
+
 def cached_hf(repo: str, filename: str, cache: str, report=None) -> str:
     """The local path to a model file, downloading it only if it isn't already
     cached. Tries the cache first (no network), so a model is never downloaded
@@ -139,45 +175,46 @@ def cached_hf(repo: str, filename: str, cache: str, report=None) -> str:
         return hf_hub_download(repo_id=repo, filename=filename, cache_dir=cache)
 
 
-def fetch_sherpa(key: str, report=lambda text: None) -> None:
-    """Download a sherpa model's files (once), outside the helper process."""
-    from huggingface_hub import hf_hub_download
-
-    from .catalog import SHERPA
-
-    _, repo, files, _ = SHERPA[key]
+def fetch_sherpa(key: str, report=lambda text: None, provider: str = "cpu") -> None:
+    """Download a sherpa model's files (once), outside the helper process. On
+    the graphics card this fetches the fp16 fileset for models that have one."""
+    _, repo, files, _ = _sherpa_files(key, provider)
     cache = str(data_dir() / "models" / "sherpa")
     for index, name in enumerate(files):
         report(f"Model {key}: file {index + 1} of {len(files)}…")
         cached_hf(repo, name, cache, report)
 
 
-def load_sherpa(key: str, report=lambda text: None):
-    """Download (once) and load one of the non-Whisper transcribers."""
+def load_sherpa(key: str, report=lambda text: None, provider: str = "cpu"):
+    """Download (once) and load one of the non-Whisper transcribers.
+
+    provider is the onnxruntime execution provider: "cpu" (default) or "cuda"
+    to run on the graphics card. On the card the fp16 fileset is used where one
+    exists (near-full accuracy). Requires a CUDA build of sherpa-onnx; the
+    caller decides that with sherpa_provider()."""
     import sherpa_onnx
-    from huggingface_hub import hf_hub_download
 
-    from .catalog import SHERPA
-
-    family, repo, files, _ = SHERPA[key]
+    family, repo, files, _ = _sherpa_files(key, provider)
     cache = str(data_dir() / "models" / "sherpa")
     paths = []
     for index, name in enumerate(files):
         report(f"Model {key}: file {index + 1} of {len(files)}…")
         paths.append(cached_hf(repo, name, cache, report))
-    report("Loading…")
+    report("Loading on the graphics card…" if provider == "cuda" else "Loading…")
     threads = max(2, min(8, (os.cpu_count() or 4) // 2))
     make = sherpa_onnx.OfflineRecognizer
     if family in ("nemo_transducer", "transducer"):
         return make.from_transducer(encoder=paths[0], decoder=paths[1], joiner=paths[2], tokens=paths[3],
-                                    num_threads=threads, model_type=family)
+                                    num_threads=threads, model_type=family, provider=provider)
     if family == "canary":
-        return make.from_nemo_canary(encoder=paths[0], decoder=paths[1], tokens=paths[2], num_threads=threads)
+        return make.from_nemo_canary(encoder=paths[0], decoder=paths[1], tokens=paths[2], num_threads=threads,
+                                     provider=provider)
     if family == "moonshine":
         return make.from_moonshine(preprocessor=paths[0], encoder=paths[1], uncached_decoder=paths[2],
-                                   cached_decoder=paths[3], tokens=paths[4], num_threads=threads)
+                                   cached_decoder=paths[3], tokens=paths[4], num_threads=threads, provider=provider)
     if family == "sense_voice":
-        return make.from_sense_voice(model=paths[0], tokens=paths[1], num_threads=threads, language="auto", use_itn=True)
+        return make.from_sense_voice(model=paths[0], tokens=paths[1], num_threads=threads, language="auto",
+                                     use_itn=True, provider=provider)
     raise RuntimeError(f"Unknown transcriber family: {family}")
 
 
@@ -209,6 +246,8 @@ class WhisperTranscriber:
         self._lock = threading.Lock()
         self.device = "unloaded"
         self.status = "Not loaded yet (loads on first use)"
+        # The onnxruntime provider a sherpa model last loaded with ("cpu"/"cuda").
+        self._provider = "cpu"
         # The wearer's own words, given to Whisper as words to listen for.
         self.hotwords = ""
         # The main recognizer is never unloaded to make room for another model.
@@ -290,13 +329,32 @@ class WhisperTranscriber:
 
             # These run in a helper process (see sidecar.py). The files are
             # downloaded here first, so the helper is never busy downloading.
+            key = self._model_name.removeprefix("sherpa:")
+            provider = sherpa_provider(self._config)
             try:
-                fetch_sherpa(self._model_name.removeprefix("sherpa:"), report)
-                self._side().call("stt_load", self._model_name.removeprefix("sherpa:"), report=report)
+                self._provider = provider
+                fetch_sherpa(key, report, provider)
+                self._side().call("stt_load", key, provider, report=report)
                 self._model = "helper"
-                self.device = "cpu"
-                self.status = "Ready on the processor"
+                self.device = "cuda" if provider == "cuda" else "cpu"
+                self.status = ("Ready on the graphics card (fp16)" if provider == "cuda"
+                               else "Ready on the processor")
             except Exception as error:
+                # The graphics card can refuse it (no CUDA build, not enough room,
+                # a driver fault). Don't let that stop transcription: fall back to
+                # the processor, which always works.
+                if provider == "cuda":
+                    self._side().kill()  # drop a half-loaded model from the helper
+                    self._provider = "cpu"
+                    try:
+                        fetch_sherpa(key, report, "cpu")
+                        self._side().call("stt_load", key, "cpu", report=report)
+                        self._model = "helper"
+                        self.device = "cpu"
+                        self.status = f"Ready on the processor (the graphics card couldn't be used: {error})"
+                        return self._model
+                    except Exception as fallback_error:
+                        error = fallback_error
                 self.status = f"Couldn't load: {error}"
                 raise
             return self._model
@@ -376,7 +434,7 @@ class WhisperTranscriber:
             budget.touch(self._budget_key())
             if self._model_name.startswith("sherpa:"):
                 try:
-                    return self._side().call("stt", self._model_name.removeprefix("sherpa:"), samples,
+                    return self._side().call("stt", self._model_name.removeprefix("sherpa:"), samples, self._provider,
                                              wait=None if self.background else 60)
                 except Exception as error:
                     self._model = None

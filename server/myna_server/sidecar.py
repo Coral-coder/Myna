@@ -17,6 +17,11 @@ def serve(connection) -> None:
     """Runs in the helper process: load models and answer requests."""
     from . import engines
 
+    # This is a separate process, so the graphics-card libraries (shipped as
+    # pip packages) must be made findable here too, or a CUDA sherpa model
+    # silently falls back to the processor.
+    engines._add_nvidia_dll_dirs()
+
     recognizers: dict = {}
     voices = engines.VoicesLocal()
     detector = engines.SpeechDetector()
@@ -34,19 +39,21 @@ def serve(connection) -> None:
             return
         try:
             if op == "stt_load":
-                (key,) = args
-                if key not in recognizers:
+                key, provider = args
+                spot = (key, provider)
+                if spot not in recognizers:
                     while len(recognizers) >= 2:  # at most two held: the one in use and its partner
                         recognizers.pop(next(iter(recognizers)))
-                    recognizers[key] = engines.load_sherpa(key, status)
+                    recognizers[spot] = engines.load_sherpa(key, status, provider)
                 result = None
             elif op == "stt":
-                key, samples = args
-                if key not in recognizers:
+                key, samples, provider = args
+                spot = (key, provider)
+                if spot not in recognizers:
                     while len(recognizers) >= 2:
                         recognizers.pop(next(iter(recognizers)))
-                    recognizers[key] = engines.load_sherpa(key, status)
-                result = engines.decode_sherpa(recognizers[key], key, samples)
+                    recognizers[spot] = engines.load_sherpa(key, status, provider)
+                result = engines.decode_sherpa(recognizers[spot], key, samples)
             elif op == "vad":
                 result = detector.speech_seconds(args[0])
             elif op == "voices_load":

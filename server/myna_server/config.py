@@ -46,8 +46,11 @@ class Config:
     llm_device: str = "auto"
     # Threads for model work on the processor. 0 = the fast cores (8 on an i9-14900K).
     cpu_threads: int = 0
-    # Parakeet runs on the processor, leaving the card for the writer (Omi mode).
-    stt_device: str = "cpu"
+    # Where speech-to-text runs: "gpu" (the graphics card — Parakeet at fp16,
+    # the way Omi's servers run it, real-time), "cpu", or "auto" (Whisper only).
+    # Parakeet on the card falls back to the processor by itself if the card
+    # can't be used, so "gpu" never stops transcription.
+    stt_device: str = "gpu"
     # A second, smaller model that reads a lot of material and picks out what
     # matters, so the main model gets the relevant part. Empty = not used.
     helper_repo: str = ""
@@ -183,6 +186,13 @@ class Config:
             config.stt_model = "sherpa:parakeet-v3"
             config.stt_device = "cpu"
             config.upgraded_to = "omi-default"
+        if config.upgraded_to == "omi-default":
+            # Parakeet (the model Omi's own servers run) now runs on the graphics
+            # card at fp16: near-full accuracy and real-time, the processor left
+            # free. It falls back to the processor by itself if the card can't be
+            # used, so this never stops transcription.
+            config.stt_device = "gpu"
+            config.upgraded_to = "parakeet-on-gpu"
         config.save(path)
         return config
 

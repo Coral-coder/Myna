@@ -29,11 +29,23 @@ SHERPA = {
                    "joiner-epoch-50-avg-15.int8.onnx", "tokens.txt"), 24),
 }
 
+# Graphics-card versions of the same models. When a model runs on the card (a
+# CUDA build of sherpa-onnx, provider="cuda"), these files are used instead of
+# the int8 ones above: the encoder is kept at fp16, which is near-full-accuracy
+# — the real gain of running Parakeet on the card rather than the processor —
+# while the tiny decoder and joiner stay int8. Same family and pass length as
+# SHERPA; the key maps to (repo, files). A key missing here just uses its int8
+# files on the card. parakeet-v3 is the model Omi's own servers run.
+SHERPA_GPU = {
+    "parakeet-v3": ("ako101/parakeet-tdt-0.6b-v3-sherpa-onnx-fp16",
+                    ("encoder.fp16.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
+}
+
 # (id, name shown, note). Ids starting "sherpa:" are the models above; the
 # rest are Whisper sizes for faster-whisper.
 SPEECH = (
     ("sherpa:parakeet-v2", "Parakeet TDT 0.6b v2", "NVIDIA, English. What Omi runs on device. Very accurate and very fast; processor."),
-    ("sherpa:parakeet-v3", "Parakeet TDT 0.6b v3", "NVIDIA, 25 languages. What Omi's servers run. Processor."),
+    ("sherpa:parakeet-v3", "Parakeet TDT 0.6b v3", "NVIDIA, 25 languages. What Omi's servers run. Graphics card (fp16) when set to it, else the processor."),
     ("sherpa:parakeet-ultra", "Parakeet TDT 0.6b ultra", "A newer post-training of v3. Processor."),
     ("sherpa:canary", "Canary 180m flash", "NVIDIA. English, Spanish, German, French. Processor."),
     ("sherpa:moonshine-base", "Moonshine base", "Small English model built for speed. Processor."),
@@ -93,9 +105,10 @@ LLM_DEVICES = (
     ("cpu", "Processor", "Leaves the graphics card alone. Any size that fits in memory; slower."),
 )
 STT_DEVICES = (
-    ("auto", "Automatic", "Measures each recognizer on the processor and on the graphics card and keeps it on the "
-                          "processor when it is fast enough there. (Whisper only; the others always run on the processor.)"),
-    ("gpu", "Graphics card", "Fastest for the big Whisper models."),
+    ("auto", "Automatic", "Measures each Whisper recognizer on the processor and on the graphics card and keeps it on the "
+                          "processor when it is fast enough there. Parakeet and the other sherpa models run on the processor."),
+    ("gpu", "Graphics card", "Fastest. The big Whisper models, and Parakeet at fp16 (near-full accuracy, the way Omi's servers run it). "
+                             "Needs the CUDA build of sherpa-onnx; falls back to the processor if it isn't installed."),
     ("cpu", "Processor", "Leaves the graphics card free for a bigger writing model."),
 )
 

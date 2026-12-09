@@ -171,7 +171,29 @@ func prepareWorker(ctx context.Context, st *status) (string, error) {
 	if err := run(ctx, st, payload, uvPath(), "sync", "--frozen", "--extra", "gpu", "--python", pythonVersion); err != nil {
 		return "", fmt.Errorf("installing packages failed: %w", err)
 	}
+
+	st.set(func(s *status) { s.Setup = "Enabling Parakeet on the graphics card" })
+	installCudaSpeech(ctx, st, payload)
 	return payload, nil
+}
+
+// installCudaSpeech swaps the processor-only sherpa-onnx that the sync above
+// installs for the CUDA (graphics-card) build from k2-fsa's own index, so
+// Parakeet can run on the card. Best-effort: if the build can't be installed
+// (none for this setup, or no network), the processor build stays and
+// transcription still works, so a failure here never stops setup. The server
+// asks the card for Parakeet only when a CUDA build is present and falls back
+// to the processor by itself otherwise.
+func installCudaSpeech(ctx context.Context, st *status, payload string) {
+	const cudaIndex = "https://k2-fsa.github.io/sherpa/onnx/cuda.html"
+	err := run(ctx, st, payload, uvPath(), "pip", "install",
+		"--python", venvPython(),
+		"--no-index", "--find-links", cudaIndex,
+		"--reinstall-package", "sherpa-onnx",
+		"sherpa-onnx")
+	if err != nil {
+		st.logf("Parakeet will use the processor (the graphics-card build of sherpa-onnx wasn't installed: %v).", err)
+	}
 }
 
 // superviseWorker runs the Python server and restarts it if it stops, waiting
