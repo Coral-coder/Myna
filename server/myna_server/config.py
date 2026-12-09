@@ -222,6 +222,11 @@ class Config:
                 config.llm_repo, config.llm_file = cls.llm_repo, cls.llm_file
             config.llm_device = "auto"
             config.upgraded_to = "faithful-writer"
+        # A secret of its own for the Omi custom-STT endpoint, so the URL the
+        # Omi app gets never carries the server's master pairing token. Made
+        # once and kept; the launcher reads it to show the wss:// URL.
+        if not config.omi_stt_secret:
+            config.omi_stt_secret = secrets.token_urlsafe(24)
         config.save(path)
         return config
 

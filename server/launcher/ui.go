@@ -42,6 +42,13 @@ func statusPage(st *status, token string, settings *launcherSettings) http.Handl
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
+	mux.HandleFunc("/funnel", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			settings.Funnel = !settings.Funnel
+			settings.save()
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
 	// The database pages come from the worker; this window is already on this
 	// computer, so the launcher presents the pairing token for it.
 	database := workerProxy()
@@ -172,6 +179,37 @@ nav a.on{color:#e9e9e6;border-bottom:1px solid #e9e9e6}</style>
 			label = "Turn home Wi-Fi off (restart to apply)"
 		}
 		fmt.Fprintf(&b, `<form method="post" action="/lan" style="margin-top:10px"><button>%s</button></form>`, label)
+
+		b.WriteString(`<div class="k">Use this server in the Omi app</div>`)
+		host, secret := snap.TailnetName, omiSecret()
+		switch {
+		case host == "":
+			b.WriteString(`<div class="v">Sign in to Tailscale above first — the address for the Omi app appears here once the private network is connected.</div>`)
+		case secret == "":
+			b.WriteString(`<div class="v">Getting ready… the address appears here once the server has finished starting.</div>`)
+		default:
+			omiURL := "wss://" + host
+			if snap.OmiPort != "" {
+				omiURL += ":" + snap.OmiPort
+			}
+			omiURL += "/stt/" + secret
+			if snap.OmiState != "" {
+				fmt.Fprintf(&b, `<div class="v">%s.</div>`, html.EscapeString(snap.OmiState))
+			}
+			b.WriteString(`<div class="v" style="margin-top:6px">In the Omi app: Settings › Developer Settings › Transcription › Custom, then paste this address:</div>`)
+			fmt.Fprintf(&b, `<div style="margin-top:8px"><code id="omiurl">%s</code></div>`, html.EscapeString(omiURL))
+			b.WriteString(`<button type="button" style="margin-top:8px" onclick="navigator.clipboard.writeText(document.getElementById('omiurl').textContent);this.textContent='Copied'">Copy address</button>`)
+		}
+		funnelLabel := "Also allow this from outside your private network (restart to apply)"
+		if settings.Funnel {
+			funnelLabel = "Keep this on your private network only (restart to apply)"
+		}
+		fmt.Fprintf(&b, `<form method="post" action="/funnel" style="margin-top:10px"><button>%s</button></form>`, funnelLabel)
+		if settings.Funnel {
+			b.WriteString(`<div class="v" style="margin-top:6px">From outside is on: the address works from anywhere. You also have to turn on Funnel for "myna-server" in your Tailscale admin.</div>`)
+		} else {
+			b.WriteString(`<div class="v" style="margin-top:6px">Private network only: your phone reaches it whenever it's on your Tailscale network. Turn this on only if the phone can't be.</div>`)
+		}
 
 		b.WriteString(`<div class="k">Recent activity</div><pre>`)
 		start := 0
