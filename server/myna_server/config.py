@@ -209,6 +209,11 @@ class Config:
             for role in ("llm", "helper", "summary", "checker", "embedder"):
                 setattr(config, f"{role}_device", "auto")
             config.upgraded_to = "omi-models-auto"
+        # A secret of its own for the Omi custom-STT endpoint, so the URL the
+        # Omi app gets never carries the server's master pairing token. Made
+        # once and kept; the launcher reads it to show the wss:// URL.
+        if not config.omi_stt_secret:
+            config.omi_stt_secret = secrets.token_urlsafe(24)
         config.save(path)
         return config
 

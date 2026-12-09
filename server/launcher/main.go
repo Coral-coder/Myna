@@ -66,7 +66,7 @@ func main() {
 
 	go func() { _ = http.Serve(listener, statusPage(st, token, &settings)) }()
 	go updateLoop(ctx, st)
-	go runTailnet(ctx, st)
+	go runTailnet(ctx, st, &settings)
 	if settings.AllowLAN {
 		go runLAN(ctx, st)
 	}
