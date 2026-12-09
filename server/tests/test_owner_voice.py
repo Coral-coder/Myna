@@ -195,8 +195,13 @@ class Recorder:
 
 NOTE = {"title": "Garage", "gist": "Painting the garage", "overview": "Talk about the garage.",
         "category": "personal", "sections": [{"heading": "Plan", "bullets": ["Paint it"]}],
-        "action_items": [{"description": "Buy paint", "said_by": "other"},
-                         {"description": "Call the landlord", "said_by": "you"}]}
+        "action_items": [{"description": "Buy paint", "said_by": "other", "quote": "I need to buy paint"},
+                         {"description": "Call the landlord", "said_by": "you",
+                          "quote": "I'll call the landlord about the garage"},
+                         # Written as the wearer's, but the wearer never said it.
+                         {"description": "Sell the garage", "said_by": "you", "quote": "I'll sell the garage tomorrow"},
+                         # The wearer's words, said by someone else.
+                         {"description": "Buy brushes", "said_by": "you", "quote": "buy paint and brushes for it"}]}
 
 
 def test_tags_say_whose_each_line_is():
@@ -236,6 +241,10 @@ def test_someone_elses_task_never_becomes_yours():
     writer = Recorder(NOTE)
     record = conversations.process(lines, {}, [], [], "Shellz", writer, writer, store=store)
     assert [item["description"] for item in record["actionItems"]] == ["Call the landlord"]
+    # The made-up one and the one only someone else said are thrown away, and noted.
+    assert [d["text"] for d in record["dropped"] if d["kind"] == "action item"] == ["Sell the garage", "Buy brushes"]
+    # A memory with no words from the conversation behind it is thrown away too.
+    assert record["memories"] == [] and any(d["kind"] == "memory" for d in record["dropped"])
     instructions, prompt = writer.asked[0] if "discard" not in writer.asked[0][0] else writer.asked[1]
     assert "Lines starting \"You:\" are the owner's own words" in instructions
     assert "SPEAKER_RULES" not in instructions

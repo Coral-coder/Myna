@@ -65,8 +65,13 @@ SPEECH = (
 
 # (Hugging Face repo, file, name shown, size in GB, note)
 WRITING = (
+    ("bartowski/google_gemma-4-26B-A4B-it-GGUF", "google_gemma-4-26B-A4B-it-Q6_K.gguf", "Gemma 4 26B (A4B)", 22.9,
+     "Recommended. Sticks closest to what was said: on Vectara's test of summaries (September 2026) it added "
+     "something not in the source 5.2% of the time, against 10.5% for Qwen 3.5 35B and 14.2% for GPT-OSS 120B. "
+     "Only about 4B of it works on each word. Shared: what every word uses on the card, the experts in memory, "
+     "streamed to the card in big batches to read the transcript."),
     ("unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "Qwen 3.6 35B (A3B, MTP)", 22.9,
-     "Recommended. Big and fast: only 3B of it works on each word, and it drafts ahead with its own MTP head. "
+     "Big and fast: only 3B of it works on each word, and it drafts ahead with its own MTP head. "
      "Shared: what every word uses on the card, the experts in memory."),
     ("google/gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf", "Gemma 4 12B", 7.0, "Default. Fits the graphics card with Whisper beside it."),
     ("bartowski/google_gemma-3-12b-it-GGUF", "google_gemma-3-12b-it-Q4_K_M.gguf", "Gemma 3 12B", 7.3, "Fits the graphics card."),

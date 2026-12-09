@@ -20,6 +20,16 @@ class MynaServerStatus extends ChangeNotifier {
   Uri? address;
   DateTime? lastChecked;
 
+  /// The server's writing-model test on the PC, in one line, or empty.
+  String writerTest = '';
+
+  /// A new writer-test line arrived from /health.
+  void writerTested(String line) {
+    if (line == writerTest) return;
+    writerTest = line;
+    notifyListeners();
+  }
+
   bool get isConnected => link == MynaServerLink.connected;
   bool get viaTailscale => address != null && MynaPairing.isTailnetHost(address!.host);
 
@@ -86,5 +96,6 @@ class MynaServerStatus extends ChangeNotifier {
     link = MynaServerLink.checking;
     address = null;
     lastChecked = null;
+    writerTest = '';
   }
 }

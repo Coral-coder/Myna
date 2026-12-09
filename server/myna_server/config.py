@@ -32,8 +32,11 @@ class Config:
     stt_model: str = "sherpa:parakeet-v3"
     # Language model: a Hugging Face GGUF repo and file for llama.cpp. Gemma 4
     # 12B (about 7 GB) leaves room on a 12 GB card for Whisper beside it.
-    llm_repo: str = "unsloth/Qwen3.6-35B-A3B-MTP-GGUF"
-    llm_file: str = "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
+    llm_repo: str = "bartowski/google_gemma-4-26B-A4B-it-GGUF"
+    llm_file: str = "google_gemma-4-26B-A4B-it-Q6_K.gguf"
+    # The writing model used before the last automatic change, to go back to.
+    llm_previous_repo: str = ""
+    llm_previous_file: str = ""
     # If the main model can't load, the server switches to this one instead.
     llm_fallback_repo: str = "google/gemma-4-12B-it-qat-q4_0-gguf"
     llm_fallback_file: str = "gemma-4-12b-it-qat-q4_0.gguf"
@@ -209,6 +212,16 @@ class Config:
             for role in ("llm", "helper", "summary", "checker", "embedder"):
                 setattr(config, f"{role}_device", "auto")
             config.upgraded_to = "omi-models-auto"
+        if config.upgraded_to == "omi-models-auto":
+            # The writer added things nobody said. Move to the open model that
+            # sticks closest to its source on summaries (Gemma 4 26B A4B), placed
+            # automatically, and keep the old one as the fallback.
+            if config.llm_file != cls.llm_file:
+                config.llm_previous_repo, config.llm_previous_file = config.llm_repo, config.llm_file
+                config.llm_fallback_repo, config.llm_fallback_file = config.llm_repo, config.llm_file
+                config.llm_repo, config.llm_file = cls.llm_repo, cls.llm_file
+            config.llm_device = "auto"
+            config.upgraded_to = "faithful-writer"
         config.save(path)
         return config
 

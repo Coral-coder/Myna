@@ -78,6 +78,10 @@ Future<void> _refresh() async {
     _retry?.cancel();
     _retry = null;
     useMynaServerAddress(found);
+    final paired = server.pairing;
+    if (paired != null) {
+      unawaited(fetchMynaWriterTest(MynaTailnet.instance.effective(found), paired.token).then(status.writerTested));
+    }
     return;
   }
   // Nothing answered yet: keep the Tailscale forwarder in use (it carries

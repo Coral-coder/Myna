@@ -634,6 +634,21 @@ def _placement(config) -> str:
     return body
 
 
+def _writer_test(state: dict) -> str:
+    """The writing model's own test on this PC, and a button to run it now."""
+    line = state.get("writer_test") or ""
+    status = state.get("writer_test_status") or ""
+    body = f'<div class="dim" style="color:#7fd17f">{_e(line)}</div>' if line else ""
+    if status:
+        body += f'<div class="dim">{_e(status)}</div>'
+    if not line and not status:
+        body += ('<div class="dim">Not tested yet. The writing model writes up a short test conversation on this '
+                 "PC once nothing has been heard for ten minutes, and its real speed shows here.</div>")
+    body += ('<form method="post" action="/browse/writer-test" style="margin:6px 0 0">'
+             "<button>Test the writer now</button></form>")
+    return body
+
+
 def models_page(store: Store, config, state: dict, listening: list[str] | None = None,
                 trust: dict | None = None, readout: dict | None = None) -> str:
     """Choose which models transcribe and write, and where each runs."""
@@ -655,6 +670,9 @@ def models_page(store: Store, config, state: dict, listening: list[str] | None =
         _recognizers(config, listening or [], trust or {}, readout or {}),
         "<h2>Writing notes and answers</h2>",
         f'<div class="dim">{_e(state.get("writer"))} — {_e(state.get("writer_status"))}</div>',
+        _writer_test(state),
+        (f'<div class="dim">Before: {_e(config.llm_previous_file.removesuffix(".gguf"))}, kept as the fallback.</div>'
+         if getattr(config, "llm_previous_file", "") else ""),
         "<h2>Writing runs on</h2>",
         _choices("llm_device", catalog.LLM_DEVICES, config.llm_device),
         "<h2>Writing model</h2>",

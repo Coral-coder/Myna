@@ -87,6 +87,8 @@ def main() -> None:
                 # Time each speech job on the processor and the graphics card
                 # while things are quiet, and run each on the faster one.
                 app.state.run_placement(now)
+                # Once per writing model: its own speed test on this PC.
+                app.state.run_writer_test(now)
                 # Tune the transcription model while things are quiet.
                 if (config.auto_tune and last > 0 and now - last >= 20 * 60
                         and now - config.tuned_at >= config.tune_every_hours * 3600):

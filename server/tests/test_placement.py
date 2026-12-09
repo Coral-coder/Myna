@@ -118,3 +118,43 @@ def test_live_speech_is_kept_in_memory_only_and_bounded():
     assert placement._recent_seconds[0] <= placement.MAX_TEST_SECONDS + 5
     placement.heard(np.zeros(16000, dtype=np.float32))   # too short to time: not kept
     assert placement.last_heard() > 0
+
+
+def test_the_writer_test_measures_on_this_pc_and_catches_a_stolen_chore(tmp_path, monkeypatch):
+    import json
+
+    from myna_server import writer_test
+
+    monkeypatch.setattr(engines, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(engines, "speeds", engines.Speeds())
+
+    class Writer:
+        name, _file, running_on = "gemma", "gemma.gguf", "shared"
+        last_timings = {}
+
+        def __init__(self, items):
+            self.items = items
+
+        def generate(self, instructions, prompt, max_tokens):
+            assert "Nearby voice A: That's fine. I'll pick up the dry cleaning" in prompt
+            self.last_timings = {"prompt_per_second": 812.4, "predicted_per_second": 21.37,
+                                 "prompt_n": 900, "predicted_n": 260}
+            return json.dumps({"title": "Plumber", "action_items": self.items})
+
+    good = Writer([{"description": "Text the plumber to confirm Thursday at nine", "said_by": "you",
+                    "quote": "I'll text him tonight to confirm Thursday at nine"},
+                   {"description": "Call the landlord", "said_by": "you", "quote": "I'll call the landlord tomorrow"}])
+    assert writer_test.due("gemma.gguf")
+    result = writer_test.run(good, now=1_765_000_000)
+    assert result["reading"] == 812.4 and result["writing"] == 21.4 and result["found_mine"]
+    assert result["thrown_out"] == ["Call the landlord"] and result["others_taken"] == []
+    assert not writer_test.due("gemma.gguf")
+    line = writer_test.line(writer_test.last("gemma.gguf"))
+    assert "812.4 tokens/s" in line and "21.4 tokens/s" in line and "kept to what was said" in line
+
+    greedy = Writer([{"description": "Pick up the dry cleaning", "said_by": "you",
+                      "quote": "I'll pick up the dry cleaning on the way home tonight"}])
+    bad = writer_test.run(greedy)
+    # The nearby voice's chore isn't on a "You:" line, so it's thrown out, and nothing of hers was found.
+    assert bad["thrown_out"] == ["Pick up the dry cleaning"] and not bad["found_mine"]
+    assert "missed your to-do" in writer_test.line(bad)

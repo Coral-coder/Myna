@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -155,6 +156,26 @@ Future<bool> defaultMynaHealthProbe(Uri address, String token) async {
     return response.statusCode >= 200 && response.statusCode < 300;
   } on Object {
     return false;
+  } finally {
+    client.close();
+  }
+}
+
+/// The server's own one-line result of its writing-model test on the PC
+/// (how fast it read and wrote, how long a note took), from /health. Empty
+/// until the server has run the test, or when the server doesn't answer.
+Future<String> fetchMynaWriterTest(Uri address, String token) async {
+  final client = http.Client();
+  try {
+    final response = await client
+        .get(address.resolve('health'), headers: {'Authorization': 'Bearer $token'})
+        .timeout(const Duration(seconds: 4));
+    if (response.statusCode < 200 || response.statusCode >= 300) return '';
+    final body = jsonDecode(response.body);
+    final line = body is Map ? body['writer_test'] : null;
+    return line is String ? line : '';
+  } on Object {
+    return '';
   } finally {
     client.close();
   }
