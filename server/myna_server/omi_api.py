@@ -1200,6 +1200,11 @@ def register(
                         return
                 except Exception:
                     pass  # fails open: transcribe anyway
+            # A little recent speech, held in memory only, so the processor and
+            # the graphics card can be timed on real speech (placement.py).
+            from . import placement
+
+            placement.heard(loud)
             # Transcribe and take the voice print side by side.
             printer = voice_print()
             heard_job = run_in_threadpool(hear, loud)

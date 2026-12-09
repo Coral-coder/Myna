@@ -50,7 +50,11 @@ class Config:
     # the way Omi's servers run it, real-time), "cpu", or "auto" (Whisper only).
     # Parakeet on the card falls back to the processor by itself if the card
     # can't be used, so "gpu" never stops transcription.
-    stt_device: str = "gpu"
+    stt_device: str = "auto"
+    # Where the voice prints (WeSpeaker) and the speech detector (Silero) run.
+    # "auto" = whichever chip placement.py measured faster on this computer.
+    voices_device: str = "auto"
+    vad_device: str = "auto"
     # A second, smaller model that reads a lot of material and picks out what
     # matters, so the main model gets the relevant part. Empty = not used.
     helper_repo: str = ""
@@ -193,6 +197,18 @@ class Config:
             # used, so this never stops transcription.
             config.stt_device = "gpu"
             config.upgraded_to = "parakeet-on-gpu"
+        if config.upgraded_to == "parakeet-on-gpu":
+            # Omi's models, placed automatically: transcribe with the model Omi's
+            # own servers run (Parakeet TDT 0.6B v3), keep it (no switching to
+            # another recognizer by itself), and let every job (recognizer,
+            # voice prints, speech detector, writing models) run on the
+            # processor or the graphics card, whichever is measured faster.
+            config.stt_model = "sherpa:parakeet-v3"
+            config.auto_tune = False
+            config.stt_device = config.voices_device = config.vad_device = "auto"
+            for role in ("llm", "helper", "summary", "checker", "embedder"):
+                setattr(config, f"{role}_device", "auto")
+            config.upgraded_to = "omi-models-auto"
         config.save(path)
         return config
 

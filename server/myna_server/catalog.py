@@ -101,15 +101,16 @@ WRITING = (
 
 # Where a model runs.
 LLM_DEVICES = (
-    ("auto", "Automatic", "Measures this model on the processor and on the graphics card and keeps it on the "
-                          "processor when it is fast enough there, leaving the card to the others."),
+    ("auto", "Automatic", "Measures this model on the processor and on the graphics card and keeps the faster. "
+                          "A small helper job that is nearly as fast on the processor stays there, leaving the card to the main model."),
     ("gpu", "Graphics card", "Fastest. The whole model must fit in the card's 12 GB."),
     ("shared", "Shared", "As much as fits on the graphics card, the rest on the processor. For models bigger than the card."),
     ("cpu", "Processor", "Leaves the graphics card alone. Any size that fits in memory; slower."),
 )
 STT_DEVICES = (
-    ("auto", "Automatic", "Measures each Whisper recognizer on the processor and on the graphics card and keeps it on the "
-                          "processor when it is fast enough there. Parakeet and the other sherpa models run on the processor."),
+    ("auto", "Automatic", "Times each speech job (the recognizer, voice prints, the speech detector) on the processor "
+                          "and on the graphics card while things are quiet, and runs each on whichever is faster. "
+                          "Measured again every few days."),
     ("gpu", "Graphics card", "Fastest. The big Whisper models, and Parakeet at fp16 (near-full accuracy, the way Omi's servers run it). "
                              "Needs the CUDA build of sherpa-onnx; falls back to the processor if it isn't installed."),
     ("cpu", "Processor", "Leaves the graphics card free for a bigger writing model."),

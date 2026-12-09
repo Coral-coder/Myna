@@ -144,9 +144,14 @@ def sherpa_has_cuda() -> bool:
 def sherpa_provider(config: Config) -> str:
     """The onnxruntime provider a sherpa model should use: "cuda" only when the
     settings ask for the graphics card AND a CUDA build is installed, so a
-    missing CUDA build quietly stays on the processor instead of failing."""
-    wants_gpu = config.stt_device in ("gpu", "cuda")
-    return "cuda" if wants_gpu and sherpa_has_cuda() else "cpu"
+    missing CUDA build quietly stays on the processor instead of failing.
+
+    "auto" uses whichever chip placement.py measured faster for this model;
+    until it has been measured, the graphics card (fp16, the way Omi's servers
+    run Parakeet)."""
+    from . import placement
+
+    return placement.provider("speech", config.stt_device, config.stt_model, unmeasured="cuda")
 
 
 def _sherpa_files(key: str, provider: str):
@@ -710,6 +715,15 @@ def choose_speech_device(model: str, size: float) -> tuple[str, str]:
     return "gpu", "measuring its speed"
 
 
+def _ram_bytes() -> float:
+    try:
+        import psutil
+
+        return float(psutil.virtual_memory().total)
+    except Exception:
+        return 16 * 1024 ** 3
+
+
 def choose_device(role: str, model_file: str, size: float, moe: bool, card_total: float | None) -> tuple[str, str]:
     """Where an automatically placed model runs: "cpu", "gpu" or "shared"
     (bigger than the card), and why, in words.
@@ -721,13 +735,18 @@ def choose_device(role: str, model_file: str, size: float, moe: bool, card_total
     fits_card = size <= (card_total or 12 * GB) - 1.5 * GB
     card = "gpu" if fits_card else "shared"
     # The processor is worth trying for small models, and for mixture-of-experts
-    # models (few parameters work per word), except as the main model.
-    cpu_worth = size <= 8 * GB or (moe and role != "llm")
+    # models (few parameters work per word) that fit in ordinary memory, the
+    # main model included: with lots of memory and a fast processor, a big
+    # mixture-of-experts model can beat sharing it with the card.
+    cpu_worth = size <= 8 * GB or (moe and size <= 0.8 * _ram_bytes())
     cpu, cpu_n = speeds.on(model_file, "cpu")
     gpu, gpu_n = speeds.on(model_file, card)
     place = "graphics card" if card == "gpu" else "graphics card and processor together"
     if cpu_n >= MEASURE_FIRST and gpu_n >= MEASURE_FIRST:
-        good_enough = cpu >= 0.75 * gpu or (role != "llm" and cpu >= FAST_ENOUGH_ON_CPU)
+        # The main model goes wherever it is faster. A small job stays on the
+        # processor when it is nearly as fast there, so the card is left to the
+        # main model (which then runs faster).
+        good_enough = cpu > gpu if role == "llm" else (cpu >= 0.75 * gpu or cpu >= FAST_ENOUGH_ON_CPU)
         why = f"measured {cpu:.0f} words/s on the processor, {gpu:.0f} on the {place}"
         key = f"{model_file}|{role}"
         best = speeds.settled(key) or speeds.settled(key, "cpu" if good_enough else card)
@@ -1397,11 +1416,18 @@ class Voices:
     phone can match the prints against the people it already knows. The work is
     done in the helper process (see sidecar.py)."""
 
-    def __init__(self) -> None:
+    def __init__(self, config: Config | None = None) -> None:
         self.status = "Not loaded yet"
+        self._config = config
 
     def _report(self, text: str) -> None:
         self.status = text
+
+    def provider(self) -> str:
+        """Processor or graphics card, whichever was measured faster (placement.py)."""
+        from . import placement
+
+        return placement.provider("voices", getattr(self._config, "voices_device", "auto"))
 
     def force_reset(self) -> None:
         from .sidecar import helper
@@ -1413,7 +1439,7 @@ class Voices:
         from .sidecar import helper
 
         try:
-            helper.call("voices_load", report=self._report)
+            helper.call("voices_load", self.provider(), report=self._report)
             self.status = "Ready"
         except Exception as error:
             self.status = f"Not available: {error}"
@@ -1422,7 +1448,7 @@ class Voices:
         from .sidecar import helper
 
         try:
-            pieces = helper.call("split", samples, report=self._report, wait=20)
+            pieces = helper.call("split", samples, self.provider(), report=self._report, wait=20)
             self.status = "Ready"
             return pieces
         except Exception as error:
@@ -1432,7 +1458,7 @@ class Voices:
     def print_of(self, samples: np.ndarray) -> list[float]:
         from .sidecar import helper
 
-        return helper.call("print", samples, report=self._report, wait=20)
+        return helper.call("print", samples, self.provider(), report=self._report, wait=20)
 
 
 class VoicesLocal:
@@ -1442,10 +1468,18 @@ class VoicesLocal:
         self._lock = threading.Lock()
         self._splitter = None
         self._extractor = None
+        self._provider = "cpu"
         self.status = "Not loaded yet"
 
-    def load(self, report=lambda text: None) -> None:
+    def _use(self, provider: str | None) -> None:
+        """Run on another chip from now on (reloads on next use)."""
+        if provider and provider != self._provider:
+            self._provider = provider
+            self._splitter = self._extractor = None
+
+    def load(self, report=lambda text: None, provider: str | None = None) -> None:
         with self._lock:
+            self._use(provider)
             report("Downloading the voice models…")
             self._load()
 
@@ -1479,12 +1513,14 @@ class VoicesLocal:
             except Exception:
                 segmentation = hf_hub_download(repo_id=seg_repo, filename="model.onnx", cache_dir=seg_cache)
             threads = max(2, min(8, (os.cpu_count() or 4) // 2))
-            embedding = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=voice, num_threads=threads)
+            embedding = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=voice, num_threads=threads,
+                                                                    provider=self._provider)
             self._splitter = sherpa_onnx.OfflineSpeakerDiarization(
                 sherpa_onnx.OfflineSpeakerDiarizationConfig(
                     segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
                         pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=segmentation),
                         num_threads=threads,
+                        provider=self._provider,
                     ),
                     embedding=embedding,
                     clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
@@ -1505,17 +1541,19 @@ class VoicesLocal:
             except Exception:
                 pass
 
-    def split(self, samples: np.ndarray) -> list[tuple[float, float, int]]:
+    def split(self, samples: np.ndarray, provider: str | None = None) -> list[tuple[float, float, int]]:
         """(start, end, speaker number) for each stretch of speech, in order.
         `samples` is 16 kHz mono."""
         with self._lock:
+            self._use(provider)
             self._load()
             found = self._splitter.process(samples).sort_by_start_time()
             return [(float(piece.start), float(piece.end), int(piece.speaker)) for piece in found]
 
-    def print_of(self, samples: np.ndarray) -> list[float]:
+    def print_of(self, samples: np.ndarray, provider: str | None = None) -> list[float]:
         """The voice print of one speaker's audio (16 kHz mono)."""
         with self._lock:
+            self._use(provider)
             self._load()
             stream = self._extractor.create_stream()
             stream.accept_waveform(16000, samples)
@@ -1545,6 +1583,7 @@ class SpeechDetector:
 
     def __init__(self) -> None:
         self._config = None
+        self._provider = "cpu"
 
     def _model(self) -> str:
         import hashlib
@@ -1560,10 +1599,13 @@ class SpeechDetector:
             path.write_bytes(data)
         return str(path)
 
-    def speech_seconds(self, samples: np.ndarray) -> float:
-        """How many seconds of `samples` (16 kHz mono) hold speech."""
+    def speech_seconds(self, samples: np.ndarray, provider: str | None = None) -> float:
+        """How many seconds of `samples` (16 kHz mono) hold speech, on the
+        processor or the graphics card (`provider`, "cpu" or "cuda")."""
         import sherpa_onnx
 
+        if provider and provider != self._provider:
+            self._provider, self._config = provider, None
         if self._config is None:
             config = sherpa_onnx.VadModelConfig()
             config.silero_vad.model = self._model()
@@ -1571,6 +1613,7 @@ class SpeechDetector:
             config.silero_vad.min_silence_duration = 0.3
             config.silero_vad.min_speech_duration = 0.15
             config.sample_rate = 16000
+            config.provider = self._provider
             self._config = config
         detector = sherpa_onnx.VoiceActivityDetector(self._config, buffer_size_in_seconds=max(30, len(samples) // 16000 + 5))
         step = self._config.silero_vad.window_size

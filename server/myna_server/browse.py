@@ -616,6 +616,24 @@ def slow_model_warning(store: Store, role: str, repo: str, file: str, name: str,
     return _frame("models", "", body, store.counts())
 
 
+def _placement(config) -> str:
+    """Where each speech job was measured fastest, and a button to measure now."""
+    from . import placement
+
+    lines = placement.summary()
+    status = placement.state.get("status") if placement.state.get("running") else ""
+    body = "".join(f'<div class="dim" style="color:#7fd17f">{_e(line)}</div>' for line in lines)
+    if status:
+        body += f'<div class="dim">{_e(status)}</div>'
+    if not lines and not status:
+        body += ('<div class="dim">Not measured yet. Each speech job is timed on the processor and the graphics '
+                 "card once nothing has been heard for ten minutes.</div>")
+    if config.stt_device == "auto":
+        body += ('<form method="post" action="/browse/place" style="margin:6px 0 0">'
+                 "<button>Measure now</button></form>")
+    return body
+
+
 def models_page(store: Store, config, state: dict, listening: list[str] | None = None,
                 trust: dict | None = None, readout: dict | None = None) -> str:
     """Choose which models transcribe and write, and where each runs."""
@@ -632,6 +650,7 @@ def models_page(store: Store, config, state: dict, listening: list[str] | None =
         f'<div class="dim">{_e(state.get("transcriber"))} — {_e(state.get("transcriber_status"))}</div>',
         "<h2>Transcription runs on</h2>",
         _choices("stt_device", catalog.STT_DEVICES, config.stt_device),
+        _placement(config),
         "<h2>Speech recognizers</h2>",
         _recognizers(config, listening or [], trust or {}, readout or {}),
         "<h2>Writing notes and answers</h2>",

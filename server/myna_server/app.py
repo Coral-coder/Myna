@@ -329,7 +329,10 @@ def create_app(
                     from .sidecar import helper as side
 
                     def detect(samples):
-                        return side.call("vad", samples, timeout=60, wait=10)
+                        from . import placement
+
+                        return side.call("vad", samples, placement.provider("vad", config.vad_device),
+                                         timeout=60, wait=10)
                 # Off the event loop: waiting on the helper here would freeze
                 # every page and every other request.
                 if await run_in_threadpool(detect, raw_audio) < 0.2:
@@ -762,6 +765,55 @@ def create_app(
 
     app.state.run_tune = run_tune
 
+    # -- processor or graphics card, by measured speed (placement.py) ------------
+
+    def run_placement(now: float | None = None, force: bool = False) -> dict:
+        """Time the speech jobs on both chips while things are quiet and move
+        each to the faster one. Called once a minute; does nothing unless it is
+        due (or forced from the Models page) and nothing has been heard lately."""
+        from . import placement
+
+        now = now or time.time()
+        if config.transcribe_source != "local" or tune_state["running"] or reprocess["running"]:
+            return {}
+        if "auto" not in (config.stt_device, config.voices_device, config.vad_device):
+            return {}
+        if not force and not placement.due(config.stt_model, now):
+            return {}
+        heard = max(store.last_clip_at() if store is not None else 0.0, placement.last_heard())
+        if not force and now - heard < placement.QUIET_SECONDS:
+            return {}
+        busy_at = (store.last_clip_at() if store is not None else 0.0, placement.last_heard())
+        provider_before = {job: placement.provider(job, getattr(config, field), config.stt_model,
+                                                   "cuda" if job == "speech" else "cpu")
+                           for job, field in (("speech", "stt_device"), ("voices", "voices_device"),
+                                              ("vad", "vad_device"))}
+        settled = placement.race(
+            config.stt_model, store,
+            busy=lambda: (store.last_clip_at() if store is not None else 0.0, placement.last_heard()) != busy_at)
+        changed = [job for job, chip in settled.items() if chip != provider_before.get(job)]
+        if changed:
+            # Load each again on its faster chip (the live helper restarts with a
+            # clean slate; the next clip loads the recognizer where it belongs).
+            from .sidecar import helper as live_helper
+
+            live_helper.kill()
+            if hasattr(transcriber, "reload"):
+                transcriber.reload()
+            for model in (transcriber, voices):
+                if model is not None and hasattr(model, "warm"):
+                    threading.Thread(target=model.warm, daemon=True).start()
+        return settled
+
+    app.state.run_placement = run_placement
+
+    @app.post("/browse/place")
+    async def place_now(_: None = Depends(paired)):
+        from fastapi.responses import RedirectResponse
+
+        threading.Thread(target=run_placement, kwargs={"force": True}, daemon=True).start()
+        return RedirectResponse("/browse/models", status_code=303)
+
     @app.post("/browse/tune")
     async def start_tune(_: None = Depends(paired)):
         from fastapi.responses import RedirectResponse
@@ -987,14 +1039,14 @@ def create_app(
     @app.post("/browse/omi")
     async def set_omi(_: None = Depends(paired)):
         """One-tap: set the server up like a self-hosted Omi server — transcribe
-        here with Parakeet on the graphics card (fp16, the way Omi's servers run
-        it), lean layers, falling back to the processor if the card can't be used."""
+        here with Parakeet (the model Omi's servers run), on the processor or the
+        graphics card, whichever is faster, with lean layers."""
         from fastapi.responses import RedirectResponse
 
         config.transcribe_source = "local"
         config.simple_mode = True
         config.stt_model = "sherpa:parakeet-v3"   # NVIDIA Parakeet (what Omi's servers run)
-        config.stt_device = "gpu"                 # fp16 on the card; falls back to the processor by itself
+        config.stt_device = "auto"                # whichever chip was measured faster (placement.py)
         # Drop the extra writing roles' memory; one recognizer + one writer.
         for extra in (helper, summarizer, checker, embedder):
             if extra is not None and hasattr(extra, "stop"):
@@ -1481,6 +1533,8 @@ def create_app(
         llm_device, stt_device = form.get("llm_device", ""), form.get("stt_device", "")
         if stt_device in {key for key, _, _ in catalog.STT_DEVICES} and stt_device != config.stt_device:
             config.stt_device = stt_device
+            # The voice prints and the speech detector follow the same choice.
+            config.voices_device = config.vad_device = stt_device
             if hasattr(transcriber, "reload"):
                 await run_in_threadpool(transcriber.reload)
                 threading.Thread(target=transcriber.warm, daemon=True).start()
@@ -1565,9 +1619,11 @@ def create_app(
             return detect
         if partner_for is None:
             return None
+        from . import placement
         from .sidecar import helper as side
 
-        return lambda samples: side.call("vad", samples, timeout=60, wait=10)
+        return lambda samples: side.call("vad", samples, placement.provider("vad", config.vad_device),
+                                         timeout=60, wait=10)
 
     def live_voice_print():
         """The voice print model for live audio, when speaker separation is on."""
