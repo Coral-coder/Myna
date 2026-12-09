@@ -655,6 +655,14 @@ def models_page(store: Store, config, state: dict, listening: list[str] | None =
         "light model that reads what the speech recognizers heard and makes sure it forms sensible sentences.</div>"
     )
     listed = False
+    from . import speedtune
+
+    def tuned(file: str) -> str:
+        """The main model's speed tune: how fast now against before."""
+        lines = [speedtune.summary(file, device, speeds) for device in ("cpu", "shared")]
+        lines = [line for line in lines if line]
+        return f'<div class="dim" style="color:#7fd17f">Speed tune: {_e("; ".join(lines))}</div>' if lines else ""
+
     for repo, file, name, size, note in catalog.WRITING:
         buttons = []
         for role, label in labels:
@@ -679,10 +687,12 @@ def models_page(store: Store, config, state: dict, listening: list[str] | None =
         tag = f'<div class="dim" style="color:{colour}">{_e(badge)}</div>' if badge else ""
         parts.append(
             f'<div class="row pick"><div>{_e(name)} <span class="dim">{size:g} GB{speed}</span>'
-            f'<div class="dim">{_e(note)}</div>{tag}</div><div style="display:flex;gap:6px;align-items:center">{"".join(buttons)}</div></div>'
+            f'<div class="dim">{_e(note)}</div>{tag}{tuned(file) if in_use["llm"] == (repo, file) else ""}</div>'
+            f'<div style="display:flex;gap:6px;align-items:center">{"".join(buttons)}</div></div>'
         )
     if not listed:
-        parts.append(f'<div class="row pick"><div>{_e(config.llm_file)}<div class="dim">{_e(config.llm_repo)}</div></div><span class="t">MAIN</span></div>')
+        parts.append(f'<div class="row pick"><div>{_e(config.llm_file)}<div class="dim">{_e(config.llm_repo)}</div>'
+                     f'{tuned(config.llm_file)}</div><span class="t">MAIN</span></div>')
     parts.append(
         "<h2>Another model</h2>"
         '<div class="dim">Any GGUF model on Hugging Face: its repository and file name.</div>'
