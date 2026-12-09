@@ -41,7 +41,7 @@ def main() -> None:
             os.remove(path)
         except OSError:
             pass
-    transcriber, writer, voices = WhisperTranscriber(config), LlamaWriter(config), Voices()
+    transcriber, writer, voices = WhisperTranscriber(config), LlamaWriter(config), Voices(config)
     transcriber.essential = True  # the main recognizer is never unloaded to make room
     helper, summarizer = LlamaWriter(config, "helper"), LlamaWriter(config, "summary")
     checker = LlamaWriter(config, "checker")
@@ -84,6 +84,9 @@ def main() -> None:
                 if config.conversations and config.transcribe_source != "bee":
                     app.state.run_conversations()
                 app.state.run_indexing()
+                # Time each speech job on the processor and the graphics card
+                # while things are quiet, and run each on the faster one.
+                app.state.run_placement(now)
                 # Tune the transcription model while things are quiet.
                 if (config.auto_tune and last > 0 and now - last >= 20 * 60
                         and now - config.tuned_at >= config.tune_every_hours * 3600):

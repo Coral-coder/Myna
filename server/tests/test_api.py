@@ -1075,10 +1075,11 @@ def test_existing_setups_get_the_larger_context_once(tmp_path):
     path.write_text(js.dumps({"token": "x" * 20, "upgraded_to": "qwen3.6-mtp", "llm_context": 8192,
                               "llm_file": "phi-4-Q4_K_M.gguf"}))
     config = Config.load(path)
-    assert config.llm_context == 16384 and config.llm_file == "phi-4-Q4_K_M.gguf" and config.upgraded_to == "parakeet-on-gpu"
+    assert config.llm_context == 16384 and config.llm_file == "phi-4-Q4_K_M.gguf" and config.upgraded_to == "omi-models-auto"
     assert config.simple_mode is True and config.blend is False and config.speakers is True
-    # Parakeet is moved onto the graphics card (fp16, Omi's own setup).
-    assert config.stt_device == "gpu"
+    # Omi's recognizer, kept, and every job placed by measured speed.
+    assert config.stt_model == "sherpa:parakeet-v3" and config.auto_tune is False
+    assert config.stt_device == config.voices_device == config.vad_device == config.llm_device == "auto"
 
 
 def test_a_lone_yeah_from_one_recognizer_is_dropped():
@@ -2197,7 +2198,7 @@ def test_answer_stream_emits_live_events():
     assert any(e["t"] == "observation" and "415-555-0142" in e["d"] for e in events)
 
 
-def test_omi_mode_sets_up_parakeet_on_the_card_and_lean(stt):
+def test_omi_mode_sets_up_parakeet_on_the_faster_chip_and_lean(stt):
     class Switchable:
         name = "turbo"
         def use(self, model): self.name = model
@@ -2209,8 +2210,8 @@ def test_omi_mode_sets_up_parakeet_on_the_card_and_lean(stt):
     client = TestClient(app)
     client.post("/browse/omi", headers=AUTH, follow_redirects=False)
     assert config.transcribe_source == "local"
-    # Parakeet on the graphics card (fp16), the way Omi's servers run it.
-    assert config.stt_model == "sherpa:parakeet-v3" and config.stt_device == "gpu"
+    # Omi's Parakeet, on whichever chip measures faster on this PC.
+    assert config.stt_model == "sherpa:parakeet-v3" and config.stt_device == "auto"
     assert config.simple_mode is True
     assert "Omi mode: ON" in client.get("/browse/models", headers=AUTH).text
 

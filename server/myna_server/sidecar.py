@@ -54,15 +54,18 @@ def serve(connection) -> None:
                         recognizers.pop(next(iter(recognizers)))
                     recognizers[spot] = engines.load_sherpa(key, status, provider)
                 result = engines.decode_sherpa(recognizers[spot], key, samples)
+            # The voice and speech-detector requests may name the chip to run
+            # on ("cpu" or "cuda", chosen by placement.py); without one, the
+            # processor.
             elif op == "vad":
-                result = detector.speech_seconds(args[0])
+                result = detector.speech_seconds(args[0], *args[1:2])
             elif op == "voices_load":
-                voices.load(status)
+                voices.load(status, *args[:1])
                 result = None
             elif op == "split":
-                result = voices.split(args[0])
+                result = voices.split(args[0], *args[1:2])
             elif op == "print":
-                result = voices.print_of(args[0])
+                result = voices.print_of(args[0], *args[1:2])
             else:
                 raise RuntimeError(f"unknown request: {op}")
             connection.send(("ok", result))
