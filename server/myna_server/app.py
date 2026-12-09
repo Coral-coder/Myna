@@ -987,13 +987,14 @@ def create_app(
     @app.post("/browse/omi")
     async def set_omi(_: None = Depends(paired)):
         """One-tap: set the server up like a self-hosted Omi server — transcribe
-        here with Parakeet on the processor, lean layers, GPU free for writing."""
+        here with Parakeet on the graphics card (fp16, the way Omi's servers run
+        it), lean layers, falling back to the processor if the card can't be used."""
         from fastapi.responses import RedirectResponse
 
         config.transcribe_source = "local"
         config.simple_mode = True
         config.stt_model = "sherpa:parakeet-v3"   # NVIDIA Parakeet (what Omi's servers run)
-        config.stt_device = "cpu"                 # on the processor, leaving the card for the writer
+        config.stt_device = "gpu"                 # fp16 on the card; falls back to the processor by itself
         # Drop the extra writing roles' memory; one recognizer + one writer.
         for extra in (helper, summarizer, checker, embedder):
             if extra is not None and hasattr(extra, "stop"):

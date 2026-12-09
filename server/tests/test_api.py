@@ -1075,8 +1075,10 @@ def test_existing_setups_get_the_larger_context_once(tmp_path):
     path.write_text(js.dumps({"token": "x" * 20, "upgraded_to": "qwen3.6-mtp", "llm_context": 8192,
                               "llm_file": "phi-4-Q4_K_M.gguf"}))
     config = Config.load(path)
-    assert config.llm_context == 16384 and config.llm_file == "phi-4-Q4_K_M.gguf" and config.upgraded_to == "omi-default"
+    assert config.llm_context == 16384 and config.llm_file == "phi-4-Q4_K_M.gguf" and config.upgraded_to == "parakeet-on-gpu"
     assert config.simple_mode is True and config.blend is False and config.speakers is True
+    # Parakeet is moved onto the graphics card (fp16, Omi's own setup).
+    assert config.stt_device == "gpu"
 
 
 def test_a_lone_yeah_from_one_recognizer_is_dropped():
@@ -2195,7 +2197,7 @@ def test_answer_stream_emits_live_events():
     assert any(e["t"] == "observation" and "415-555-0142" in e["d"] for e in events)
 
 
-def test_omi_mode_sets_up_parakeet_on_cpu_and_lean(stt):
+def test_omi_mode_sets_up_parakeet_on_the_card_and_lean(stt):
     class Switchable:
         name = "turbo"
         def use(self, model): self.name = model
@@ -2207,7 +2209,8 @@ def test_omi_mode_sets_up_parakeet_on_cpu_and_lean(stt):
     client = TestClient(app)
     client.post("/browse/omi", headers=AUTH, follow_redirects=False)
     assert config.transcribe_source == "local"
-    assert config.stt_model == "sherpa:parakeet-v3" and config.stt_device == "cpu"
+    # Parakeet on the graphics card (fp16), the way Omi's servers run it.
+    assert config.stt_model == "sherpa:parakeet-v3" and config.stt_device == "gpu"
     assert config.simple_mode is True
     assert "Omi mode: ON" in client.get("/browse/models", headers=AUTH).text
 
@@ -2289,3 +2292,54 @@ def test_purge_history_once_clears_history_and_keeps_the_rest(tmp_path):
                     "data": {"text": "new words", "heardAt": time.time()}}])
     assert store.purge_history_once("clean") is None
     assert [r["id"] for r in store.browse("utterance")] == ["u2"]
+
+
+def test_sherpa_provider_asks_for_the_card_only_when_a_cuda_build_is_present(monkeypatch):
+    from myna_server import engines
+
+    monkeypatch.setattr(engines, "sherpa_has_cuda", lambda: True)
+    assert engines.sherpa_provider(Config(token="x" * 20, stt_device="gpu")) == "cuda"
+    # Explicit processor stays on the processor even with a CUDA build installed.
+    assert engines.sherpa_provider(Config(token="x" * 20, stt_device="cpu")) == "cpu"
+
+    # No CUDA build: quietly stay on the processor instead of failing.
+    monkeypatch.setattr(engines, "sherpa_has_cuda", lambda: False)
+    assert engines.sherpa_provider(Config(token="x" * 20, stt_device="gpu")) == "cpu"
+
+
+def test_graphics_card_uses_the_fp16_parakeet_files_processor_the_int8_ones():
+    from myna_server import engines
+
+    family, repo, files, step = engines._sherpa_files("parakeet-v3", "cuda")
+    assert "fp16" in repo and files[0] == "encoder.fp16.onnx"
+    family, repo, files, step = engines._sherpa_files("parakeet-v3", "cpu")
+    assert files[0] == "encoder.int8.onnx"
+    # A model with no graphics-card fileset falls back to its int8 files there.
+    _, _, v2_files, _ = engines._sherpa_files("parakeet-v2", "cuda")
+    assert v2_files[0] == "encoder.int8.onnx"
+
+
+def test_load_sherpa_passes_the_provider_through_to_sherpa_onnx(monkeypatch):
+    import sys
+    import types
+
+    from myna_server import engines
+
+    seen = {}
+
+    class FakeRecognizer:
+        @staticmethod
+        def from_transducer(**kwargs):
+            seen.update(kwargs)
+            return "recognizer"
+
+    fake = types.SimpleNamespace(OfflineRecognizer=FakeRecognizer)
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", fake)
+    monkeypatch.setattr(engines, "cached_hf", lambda repo, name, cache, report=None: name)
+
+    model = engines.load_sherpa("parakeet-v3", provider="cuda")
+    assert model == "recognizer"
+    assert seen["provider"] == "cuda"
+    assert seen["model_type"] == "nemo_transducer"
+    # The card run loads the fp16 encoder.
+    assert seen["encoder"] == "encoder.fp16.onnx"
