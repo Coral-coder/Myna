@@ -580,6 +580,24 @@ def test_conversations_are_split_kept_or_discarded_and_written_up_like_omi(stt):
     assert "Launch moved" in writer.asked[-1][1] and "NOTICED IN CONVERSATIONS" in writer.asked[-1][1]
 
 
+def test_transcript_text_never_labels_the_device_source_as_a_speaker():
+    from myna_server import conversations
+
+    lines = [
+        {"at": 0.0, "text": "I gave the parcel to Sam", "context": "omi"},
+        {"at": 5.0, "text": "thanks", "speakerName": "Speaker 2", "context": "omi"},
+        {"at": 9.0, "text": "news at the top of the hour", "context": "tv"},
+    ]
+    text = conversations.transcript_text(lines, {})
+    # The "omi"/"bee" source is not media and must never appear as a speaker tag:
+    # that is what made summaries say "Omi said ...".
+    assert "(omi)" not in text and "omi:" not in text.lower()
+    # "Speaker N" is an unnamed voice, not a name.
+    assert "Speaker 2" not in text
+    # Genuine nearby media is still marked, so the writer can discount it.
+    assert "(tv)" in text
+
+
 def test_two_recognizers_are_combined_and_trust_is_learned(tmp_path):
     from myna_server import blend
 

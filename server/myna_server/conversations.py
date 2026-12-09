@@ -31,6 +31,11 @@ Generate = Callable[[str, str, int], str]
 
 GAP_SECONDS = 120          # silence that ends a conversation (Omi's timeout)
 KEEP_WORD_COUNT = 100      # above this the relevance model is never asked
+# Line contexts worth marking in the transcript: nearby media playing, not the
+# wearer talking. Everything else (a live "omi"/"bee" source, a plain
+# "conversation") is ordinary speech and gets no tag, so the writer never
+# mistakes the device source for a speaker ("Omi said ...").
+MEDIA_CONTEXTS = frozenset({"audiobook", "music", "tv", "podcast"})
 CATEGORIES = (
     "personal", "education", "health", "finance", "legal", "philosophy", "spiritual", "science",
     "entrepreneurship", "parenting", "romantic", "travel", "inspiration", "technology", "business",
@@ -77,6 +82,7 @@ FACTUAL FIDELITY
 - Nearby speech and media playback (lines marked audiobook, music, tv, podcast) are not the owner's activity. Do not attribute them to the owner.
 - Keep separate threads, people, companies and products separate. Do not infer a new person or relationship from an ambiguous pronoun. Do not turn a joke into a fact.
 - Do not complete clipped amounts or guess names, units or identities. Keep estimates approximate and disagreement visible.
+- The owner is the one wearing the microphone, so their own words are usually the unlabelled lines. Write about the owner as "you" (never a device, app or source name such as "Omi" or "Bee", and never "the owner said").
 - Never write "Speaker 1", "Speaker N" or similar. Use a real name when the transcript gives one; otherwise say "someone said" or state the fact without a speaker.
 - Preserve proper nouns, numbers and dates exactly as said; never "correct" an uncertain name.
 
@@ -141,7 +147,7 @@ def transcript_text(lines: list[dict], names: dict[str, str]) -> str:
     out = []
     for line in lines:
         kind = line.get("context") or ""
-        tag = f" ({kind})" if kind and kind != "conversation" else ""
+        tag = f" ({kind})" if kind in MEDIA_CONTEXTS else ""
         who = line.get("speakerName") or names.get(line.get("speaker", ""), "")
         if who.lower().startswith("speaker "):
             who = ""  # an unnamed voice, not a name
