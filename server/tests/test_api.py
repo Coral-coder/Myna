@@ -115,6 +115,15 @@ def test_config_persists_token(tmp_path):
     assert Config.load(path).token == first.token
 
 
+def test_config_makes_a_dedicated_omi_secret_not_the_token(tmp_path):
+    # The Omi endpoint gets a secret of its own so the wss:// URL never
+    # carries the server's master pairing token. It is made once and kept.
+    path = tmp_path / "config.json"
+    first = Config.load(path)
+    assert first.omi_stt_secret and first.omi_stt_secret != first.token
+    assert Config.load(path).omi_stt_secret == first.omi_stt_secret
+
+
 def test_audio_helpers():
     samples, rate = decode_wav(wav_bytes(np.array([0.0, 0.5, -0.5], dtype=np.float32), rate=8000))
     assert rate == 8000 and samples.shape == (3,)
