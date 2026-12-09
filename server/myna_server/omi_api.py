@@ -28,7 +28,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, W
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import omi_stt
+from . import conversations, omi_stt
 from .audio import LiveGain
 from .store import Store
 
@@ -116,7 +116,26 @@ def segments_for(store: Store, record: dict) -> list[dict]:
     return out
 
 
-def conversation_json(store: Store, record: dict, with_transcript: bool = True) -> dict:
+def live_record(store: Store, now: float) -> dict | None:
+    """The conversation still being recorded, if any: the utterances heard since
+    the last written-up conversation, up to now, as long as they are still
+    going on. This is what the app shows as the live conversation on top, with
+    the backlog it has already transcribed (not only what arrives after it
+    opens). None when nothing is live."""
+    done = store.browse("conversation", limit=1)
+    after = float(done[0].get("endedAt") or done[0]["at"]) if done else 0.0
+    recent = [row for row in store.browse("utterance", limit=4000) if row["at"] > after]
+    lines = conversations._real(reversed(recent))        # oldest first, real speech only
+    group = conversations.in_progress(lines, now)
+    if not group:
+        return None
+    start = float(group[0]["at"])
+    return {"id": f"live-{int(start * 1000)}", "startedAt": start, "endedAt": now,
+            "title": "", "overview": "", "gist": "", "emoji": "", "category": "other",
+            "sections": [], "actionItems": [], "events": [], "discarded": False, "starred": False}
+
+
+def conversation_json(store: Store, record: dict, with_transcript: bool = True, live: bool = False) -> dict:
     """One stored conversation in the shape of Omi's Conversation."""
     started = record.get("startedAt") or record.get("at")
     ended = record.get("endedAt") or started
@@ -140,20 +159,23 @@ def conversation_json(store: Store, record: dict, with_transcript: bool = True) 
         "sections": [{"heading": str(section.get("heading") or ""), "body_markdown": _bullets(section)}
                      for section in record.get("sections") or [] if isinstance(section, dict)],
     }
-    return {
+    out = {
         "id": str(record["id"]),
         "created_at": iso(started) or iso(time.time()),
-        "started_at": iso(started),
-        "finished_at": iso(ended),
+        "started_at": iso(started) or iso(time.time()),
+        "finished_at": None if live else iso(ended),
         "updated_at": iso(record.get("updatedAt") or ended),
         "structured": structured,
         "transcript_segments": segments_for(store, record) if with_transcript else [],
         "discarded": bool(record.get("discarded")),
         "starred": bool(record.get("starred")),
-        "status": "completed",
+        "status": "in_progress" if live else "completed",
         "visibility": "private",
         "language": "en",
     }
+    if live:
+        out["tile_state"] = "live"   # top-level; makes the app show it as the live conversation
+    return out
 
 
 def _conversation(store: Store, conversation_id: str) -> dict:
@@ -576,8 +598,10 @@ def register(
 
     @app.get("/v1/conversations/live")
     def conversations_live(_: None = Depends(paired)) -> dict:
-        # Conversations here are written up after the fact; there is no live one to show.
-        return {"v3": False, "conversation": None}
+        # The conversation still being recorded, with the backlog already heard,
+        # so opening it shows what came before, not only what arrives after.
+        record = live_record(store, time.time())
+        return {"v3": True, "conversation": conversation_json(store, record, live=True) if record else None}
 
     @app.get("/v1/conversations/hidden-noise-counts")
     def hidden_noise_counts(_: None = Depends(paired)) -> dict:
@@ -585,6 +609,13 @@ def register(
 
     @app.get("/v1/conversations/{conversation_id}")
     def conversation_get(conversation_id: str, _: None = Depends(paired)) -> dict:
+        if conversation_id.startswith("live-"):
+            # The live conversation isn't stored yet; rebuild it so the open page
+            # keeps showing the backlog and the new lines as they come in.
+            record = live_record(store, time.time())
+            if record and record["id"] == conversation_id:
+                return conversation_json(store, record, live=True)
+            raise HTTPException(status_code=404, detail="Conversation not found.")
         return conversation_json(store, _conversation(store, conversation_id))
 
     @app.delete("/v1/conversations/{conversation_id}")

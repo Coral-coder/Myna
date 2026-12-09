@@ -143,6 +143,21 @@ def split(lines: list[dict], now: float, gap: float = GAP_SECONDS) -> list[list[
     return groups
 
 
+def in_progress(lines: list[dict], now: float, gap: float = GAP_SECONDS) -> list[dict]:
+    """The conversation still going on: the tail that `split` leaves out because
+    its last line is newer than `gap` ago. Lines are oldest first. Returns an
+    empty list when nothing is live (the last stretch has already gone quiet, so
+    `split` will write it up)."""
+    current: list[dict] = []
+    for line in lines:
+        if current and line["at"] - current[-1]["at"] > gap:
+            current = []
+        current.append(line)
+    if not current or now - current[-1]["at"] > gap:
+        return []
+    return current
+
+
 def transcript_text(lines: list[dict], names: dict[str, str]) -> str:
     out = []
     for line in lines:
