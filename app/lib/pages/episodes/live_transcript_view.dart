@@ -36,6 +36,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/pages/conversation_detail/widgets/speaker_save_feedback.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/conversation_photo_image.dart';
@@ -607,12 +608,12 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                       : context.l10n.speakerRecordingCoverage('saved', result.lines));
             } else {
               OmiFeedback.error(context,
-                  result.stale ? context.l10n.speakerSelectionChanged : context.l10n.failedToSaveCheckConnection);
+                  result.stale ? context.l10n.speakerSelectionChanged : speakerSaveFailedMessage(context));
             }
           },
         ).then((saved) {
           if (!mounted || provider.speakerAssignmentIdentity != identity) return;
-          if (!saved && !reported) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+          if (!saved && !reported) OmiFeedback.error(context, speakerSaveFailedMessage(context));
           setState(() {});
         }));
         return true;
@@ -689,12 +690,12 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
           OmiHaptics.success();
         } else {
           OmiFeedback.error(
-              context, result.stale ? context.l10n.speakerSelectionChanged : context.l10n.failedToSaveCheckConnection);
+              context, result.stale ? context.l10n.speakerSelectionChanged : speakerSaveFailedMessage(context));
         }
       },
     );
     if (!mounted || provider.speakerAssignmentIdentity != identity) return;
-    if (!ok && !reported) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+    if (!ok && !reported) OmiFeedback.error(context, speakerSaveFailedMessage(context));
   }
 
   Widget _buildTranscriptTimelineItem(

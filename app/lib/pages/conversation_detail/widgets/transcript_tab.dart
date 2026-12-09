@@ -26,6 +26,7 @@ import 'package:omi/pages/conversation_detail/widgets/edit_segment_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/name_speaker_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_labeling_session_bar.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_quick_picker.dart';
+import 'package:omi/pages/conversation_detail/widgets/speaker_save_feedback.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_summary_action.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_tag_outcome.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -272,7 +273,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
   Future<void> _undoLabel(ConversationDetailProvider provider) async {
     OmiHaptics.light();
     final undone = await provider.undoLastSpeakerLabel();
-    if (!undone && mounted) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+    if (!undone && mounted) OmiFeedback.error(context, speakerSaveFailedMessage(context));
   }
 
   void _dismissSearchIfEmpty() {
@@ -495,9 +496,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         }
         OmiFeedback.error(
           context,
-          provider.speakerAssignmentStale
-              ? context.l10n.speakerSelectionChanged
-              : context.l10n.failedToSaveCheckConnection,
+          provider.speakerAssignmentStale ? context.l10n.speakerSelectionChanged : speakerSaveFailedMessage(context),
           actionLabel: context.l10n.retry,
           onAction: () => _startSpeakerAssignment(
             provider,
