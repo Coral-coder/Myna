@@ -104,11 +104,10 @@ def segments_for(store: Store, record: dict) -> list[dict]:
         if not text:
             continue
         began = max(0.0, float(line["at"]) - start)
-        who = line.get("speakerId")
-        who = who if isinstance(who, int) and who >= 0 else 0
+        who = _speaker_of(line)
         out.append({"id": str(line["id"]), "text": text, "speaker": f"SPEAKER_{who:02d}", "speaker_id": who,
-                    "is_user": False, "start": round(began, 2),
-                    "end": round(began + float(line.get("duration") or 0), 2)})
+                    "start": round(began, 2), "end": round(began + float(line.get("duration") or 0), 2),
+                    **label_json(line)})
     if not out and record.get("transcript"):
         # No lines kept (written from another source): one segment of the whole text.
         out.append({"id": "t0", "text": str(record["transcript"]), "speaker": "SPEAKER_00", "speaker_id": 0,
@@ -176,6 +175,89 @@ def conversation_json(store: Store, record: dict, with_transcript: bool = True, 
     if live:
         out["tile_state"] = "live"   # top-level; makes the app show it as the live conversation
     return out
+
+
+# -- speaker labels ------------------------------------------------------------------
+#
+# The app names who said a line (a person, "you", or nobody) by the transcript
+# line ids the server sent it. Every line is one stored utterance, so the label
+# is kept on the utterance itself. That works the same for the conversation
+# still being recorded (which the app may know only as live-..., or by the id
+# of another conversation) as for one already written up.
+
+def _speaker_of(line: dict) -> int:
+    who = line.get("speakerId")
+    return who if isinstance(who, int) and who >= 0 else 0
+
+
+def label_json(line: dict) -> dict:
+    """A line's speaker label in the shape of the app's transcript segment."""
+    person = line.get("personId")
+    return {"is_user": bool(line.get("isUser")),
+            "person_id": person if isinstance(person, str) and person else None,
+            "speaker_label_source": line.get("speakerLabelSource") or None}
+
+
+def label_lines(store: Store, line_ids: list[str], *, is_user: bool, person_id: str | None,
+                source: str | None = "manual") -> list[str]:
+    """Put one label on the given lines; the ids of the lines that exist."""
+    done: list[str] = []
+    for line_id in dict.fromkeys(str(i) for i in line_ids if i):
+        data = store.get("utterance", line_id)
+        if data is None:
+            continue
+        labelled = {**data, "isUser": bool(is_user), "personId": None if is_user else (person_id or None),
+                    "speakerLabelSource": source if (is_user or person_id) else None}
+        if any(data.get(k) != labelled[k] for k in ("isUser", "personId", "speakerLabelSource")):
+            _put(store, "utterance", line_id, labelled)
+        done.append(line_id)
+    return done
+
+
+def window_of(store: Store, conversation_id: str, line_ids: list[str]) -> dict:
+    """The conversation the app named, as a record with a start and end: the
+    live one, a stored one, or (an id this server doesn't keep) the span of the
+    lines themselves."""
+    if conversation_id.startswith("live-"):
+        record = live_record(store, time.time())
+        if record is not None:
+            return {**record, "id": conversation_id}
+    else:
+        record = store.get("conversation", conversation_id)
+        if record is not None:
+            return {"id": conversation_id, **record}
+    times = []
+    for line_id in line_ids:
+        data = store.get("utterance", str(line_id))
+        if data is not None and isinstance(data.get("heardAt"), (int, float)):
+            times.append(float(data["heardAt"]))
+    start = min(times) if times else time.time()
+    end = max(times) if times else start
+    return {"id": conversation_id, "startedAt": start, "endedAt": max(end, start), "title": "", "overview": "",
+            "gist": "", "emoji": "", "category": "other", "sections": [], "actionItems": [], "events": [],
+            "discarded": False, "starred": False}
+
+
+def same_voice_lines(store: Store, record: dict, line_ids: list[str], speaker_id: int) -> list[str]:
+    """Every line in the conversation from the same voice as the given lines:
+    the same speaker number and, where the line says which live stream it came
+    from, the same stream (speaker numbers start over on each stream)."""
+    anchors = [store.get("utterance", str(i)) for i in line_ids]
+    streams = {a.get("stream") for a in anchors if a is not None and a.get("stream")}
+    start = float(record.get("startedAt") or record.get("at") or 0)
+    end = float(record.get("endedAt") or start)
+    if not record.get("startedAt") and not record.get("endedAt"):
+        return list(line_ids)
+    picked = [str(i) for i in line_ids]
+    for line in store.browse("utterance", limit=4000, before=end + 1):
+        if line["at"] < start - 1:
+            continue
+        if _speaker_of(line) != speaker_id or not str(line.get("text") or "").strip():
+            continue
+        if streams and line.get("stream") not in streams:
+            continue
+        picked.append(str(line["id"]))
+    return list(dict.fromkeys(picked))
 
 
 def _conversation(store: Store, conversation_id: str) -> dict:
@@ -636,6 +718,101 @@ def register(
         _put(store, "conversation", conversation_id, {**record, "starred": starred, "updatedAt": time.time()})
         return {"status": "ok"}
 
+    # -- speaker labels: who said each line --------------------------------------------
+    # Labels go on the lines by id (see label_lines), so the conversation id the
+    # app sends only says which recording to look in when a label covers a whole
+    # voice. An id this server doesn't keep is not an error: the app may still
+    # hold an older id for the conversation being recorded.
+
+    def _label_target(person_id: Any, is_user: bool) -> str | None:
+        if is_user:
+            return None
+        person = str(person_id).strip() if person_id not in (None, "", "null") else ""
+        if person and person != "user" and store.get("person", person) is None:
+            raise HTTPException(status_code=422, detail="unknown_person")
+        return person or None
+
+    def _ids(value: Any) -> list[str]:
+        return [str(i) for i in value if isinstance(i, (str, int)) and str(i)] if isinstance(value, list) else []
+
+    @app.patch("/v1/conversations/{conversation_id}/recording-speakers")
+    def recording_speakers_assign(conversation_id: str, payload: dict = Body(default_factory=dict),
+                                  _: None = Depends(paired)) -> dict:
+        is_user = bool(payload.get("is_user")) or payload.get("person_id") == "user"
+        person = _label_target(payload.get("person_id"), is_user)
+        whole = bool(payload.get("whole_recording"))
+        selections = payload.get("selections")
+        if not isinstance(selections, list) or not selections:
+            selections = [{"conversation_id": conversation_id, "segment_ids": payload.get("segment_ids")}]
+        outcomes, applied = [], 0
+        for selection in selections:
+            if not isinstance(selection, dict):
+                continue
+            owner = str(selection.get("conversation_id") or conversation_id)
+            ids = _ids(selection.get("segment_ids"))
+            speaker = selection.get("speaker_id")
+            if whole and isinstance(speaker, int) and ids:
+                ids = same_voice_lines(store, window_of(store, owner, ids), ids, speaker)
+            done = label_lines(store, ids, is_user=is_user, person_id=person)
+            applied += len(done)
+            outcomes.append({"conversation_id": owner, "error": None if done else "lines_not_found",
+                             "applied_count": len(done)})
+        if not outcomes:
+            raise HTTPException(status_code=400, detail="No lines were picked.")
+        return {"enabled": True, "conversations": outcomes, "applied_count": applied, "coverage": "complete"}
+
+    def _assign_legacy(conversation_id: str, ids: list[str], assign_type: str, value: Any,
+                       speaker_id: int | None = None) -> dict:
+        record = window_of(store, conversation_id, ids)
+        if speaker_id is not None and ids:
+            ids = same_voice_lines(store, record, ids, speaker_id)
+        if assign_type == "not_a_person":
+            done = label_lines(store, ids, is_user=False, person_id=None)
+        elif assign_type == "is_user":
+            mine = str(value).lower() not in {"false", "0", "none", "null", ""}
+            done = label_lines(store, ids, is_user=mine, person_id=None)
+        elif assign_type == "person_id":
+            done = label_lines(store, ids, is_user=False, person_id=_label_target(value, False))
+        else:
+            raise HTTPException(status_code=400, detail="Unknown assign_type.")
+        if ids and not done:
+            raise HTTPException(status_code=409, detail="lines_not_found")
+        live = conversation_id.startswith("live-") or store.get("conversation", conversation_id) is None
+        return conversation_json(store, record, live=live)
+
+    @app.patch("/v1/conversations/{conversation_id}/segments/assign-bulk")
+    def segments_assign_bulk(conversation_id: str, payload: dict = Body(default_factory=dict),
+                             _: None = Depends(paired)) -> dict:
+        return _assign_legacy(conversation_id, _ids(payload.get("segment_ids")),
+                              str(payload.get("assign_type") or "person_id"), payload.get("value"))
+
+    @app.patch("/v1/conversations/{conversation_id}/assign-speaker/{speaker_id}")
+    def assign_speaker(conversation_id: str, speaker_id: int, assign_type: str = "", value: str = "",
+                       payload: dict = Body(default_factory=dict), _: None = Depends(paired)) -> dict:
+        kind = assign_type or str(payload.get("assign_type") or "person_id")
+        given = value if value else payload.get("value")
+        return _assign_legacy(conversation_id, _ids(payload.get("segment_ids")), kind, given, speaker_id)
+
+    @app.post("/v1/conversations/{conversation_id}/speakers/{speaker_id}/reject")
+    def speaker_reject(conversation_id: str, speaker_id: int, payload: dict = Body(default_factory=dict),
+                       _: None = Depends(paired)) -> dict:
+        """"Not this person": clear that label from the voice's lines."""
+        ids = _ids(payload.get("segment_ids"))
+        record = window_of(store, conversation_id, ids)
+        ids = same_voice_lines(store, record, ids, speaker_id)
+        rejected = payload.get("person_id")
+        clear = []
+        for line_id in ids:
+            data = store.get("utterance", line_id)
+            if data is None:
+                continue
+            if rejected and data.get("personId") != rejected:
+                continue
+            clear.append(line_id)
+        label_lines(store, clear, is_user=False, person_id=None)
+        live = conversation_id.startswith("live-") or store.get("conversation", conversation_id) is None
+        return conversation_json(store, record, live=live)
+
     # -- memories -----------------------------------------------------------------------
 
     @app.get("/v3/memories")
@@ -934,6 +1111,11 @@ def register(
         lock = asyncio.Lock()
 
         speakers = LiveSpeakers()
+        # Speaker numbers start over on every stream, so each line says which
+        # stream it came from; a voice the app has named on this stream keeps
+        # that name for the lines still to come.
+        stream_key = f"omi-{int(opened * 1000)}"
+        named: dict[int, tuple[bool, str | None]] = {}
 
         async def send_utterance(utt: np.ndarray) -> None:
             duration = len(utt) / omi_stt.RATE
@@ -969,16 +1151,19 @@ def register(
             who = speakers.who(voice)
             heard_at = opened + start
             line_id = f"omi-{uuid.uuid4().hex}"
-            await run_in_threadpool(_put, store, "utterance", line_id, {
-                "text": text, "heardAt": heard_at, "duration": round(duration, 2), "engine": engine_name(),
-                "speakerName": f"Speaker {who + 1}" if speakers.count > 1 else "", "speakerId": who,
-                "context": "omi", "beeId": None})
+            line = {"text": text, "heardAt": heard_at, "duration": round(duration, 2), "engine": engine_name(),
+                    "speakerName": f"Speaker {who + 1}" if speakers.count > 1 else "", "speakerId": who,
+                    "context": "omi", "beeId": None, "stream": stream_key}
+            if who in named:
+                mine, person = named[who]
+                line.update({"isUser": mine, "personId": person, "speakerLabelSource": "carried"})
+            await run_in_threadpool(_put, store, "utterance", line_id, line)
             stats["transcribed"] = stats.get("transcribed", 0) + 1
             note("transcribe", f"omi app · {engine_name()}", duration, text, duration)
             async with lock:
                 await websocket.send_text(json.dumps([{"id": line_id, "text": text, "speaker": f"SPEAKER_{who:02d}",
-                                                       "speaker_id": who, "is_user": False,
-                                                       "start": round(start, 2), "end": round(end, 2)}]))
+                                                       "speaker_id": who, "start": round(start, 2),
+                                                       "end": round(end, 2), **label_json(line)}]))
 
         async def watch() -> None:
             """Keep the connection alive and tell the app about conversations
@@ -996,6 +1181,20 @@ def register(
                         await websocket.send_text("ping")
                 except Exception:
                     return
+
+        def remember_speaker(control: dict) -> None:
+            """The app named a voice on this stream (its labels are saved over
+            REST); new lines from that voice carry the name from here on."""
+            who = control.get("speaker_id")
+            if not isinstance(who, int) or isinstance(who, bool):
+                return
+            person = control.get("person_id")
+            if control.get("assign_type") == "not_a_person" or not person:
+                named.pop(who, None)
+            elif person == "user":
+                named[who] = (True, None)
+            elif isinstance(person, str):
+                named[who] = (False, person)
 
         watcher = asyncio.create_task(watch())
         try:
@@ -1020,6 +1219,9 @@ def register(
                         control = json.loads(text)
                     except ValueError:
                         control = {}
+                    if isinstance(control, dict) and control.get("type") == "speaker_assigned":
+                        remember_speaker(control)
+                        continue
                     if isinstance(control, dict) and control.get("type") in {"CloseStream", "stop"}:
                         for utt in stream.flush():
                             await send_utterance(utt)

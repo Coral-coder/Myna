@@ -83,6 +83,8 @@ def speech_and_silence(rate=16000):
     ("get", "/v1/candidates"), ("get", "/v1/pending-work"), ("get", "/v1/conversations/live"),
     ("get", "/v1/conversations/hidden-noise-counts"), ("get", "/v2/firmware/latest"),
     ("post", "/v2/sync-local-files"),
+    ("patch", "/v1/conversations/c/recording-speakers"), ("patch", "/v1/conversations/c/segments/assign-bulk"),
+    ("patch", "/v1/conversations/c/assign-speaker/0"), ("post", "/v1/conversations/c/speakers/0/reject"),
 ])
 def test_routes_need_pairing(client, method, path):
     assert getattr(client, method)(path).status_code == 401
@@ -727,3 +729,110 @@ def test_conversation_segments_keep_their_speakers(app):
     record = {"startedAt": 1_700_000_000.0, "endedAt": 1_700_000_060.0}
     segments = omi_api.segments_for(app.state.store, record)
     assert [(s["speaker"], s["speaker_id"]) for s in segments] == [("SPEAKER_00", 0), ("SPEAKER_01", 1)]
+
+
+# -- speaker labels ------------------------------------------------------------------
+
+def _live_lines(app, now, *rows):
+    for line_id, who, ago, stream in rows:
+        put(app, "utterance", line_id, {"text": f"line {line_id}", "heardAt": now - ago, "duration": 1.0,
+                                        "engine": "x", "speakerName": "", "speakerId": who, "context": "omi",
+                                        "beeId": None, "stream": stream})
+
+
+def _person(client, name="Alice"):
+    return client.post("/v1/users/people", headers=AUTH, json={"name": name}).json()["id"]
+
+
+def test_label_a_live_line_by_its_id_and_see_it_in_the_transcript(app, client):
+    now = time.time()
+    _live_lines(app, now, ("a1", 0, 20, "s1"), ("a2", 1, 15, "s1"), ("a3", 0, 10, "s1"))
+    live = client.get("/v1/conversations/live", headers=AUTH).json()["conversation"]
+    alice = _person(client)
+    reply = client.patch(f"/v1/conversations/{live['id']}/recording-speakers", headers=AUTH, json={
+        "selections": [{"conversation_id": live["id"], "segment_ids": ["a2"]}],
+        "whole_recording": False, "is_user": False, "person_id": alice})
+    assert reply.status_code == 200
+    body = reply.json()
+    assert body["enabled"] is True and body["applied_count"] == 1 and body["coverage"] == "complete"
+    assert body["conversations"] == [{"conversation_id": live["id"], "error": None, "applied_count": 1}]
+    segments = {s["id"]: s for s in client.get(f"/v1/conversations/{live['id']}", headers=AUTH)
+                .json()["transcript_segments"]}
+    assert segments["a2"]["person_id"] == alice and segments["a2"]["speaker_label_source"] == "manual"
+    assert segments["a1"]["person_id"] is None and segments["a1"]["is_user"] is False
+
+
+def test_label_a_whole_voice_stays_on_its_own_stream(app, client):
+    now = time.time()
+    # Speaker 0 on two streams: only the stream of the tapped line is labelled.
+    _live_lines(app, now, ("b1", 0, 30, "s1"), ("b2", 0, 25, "s2"), ("b3", 1, 20, "s1"), ("b4", 0, 15, "s1"))
+    live = client.get("/v1/conversations/live", headers=AUTH).json()["conversation"]
+    reply = client.patch(f"/v1/conversations/{live['id']}/recording-speakers", headers=AUTH, json={
+        "selections": [{"conversation_id": live["id"], "segment_ids": ["b1"], "speaker_id": 0}],
+        "whole_recording": True, "is_user": True, "person_id": None}).json()
+    assert reply["applied_count"] == 2
+    store = app.state.store
+    assert store.get("utterance", "b1")["isUser"] and store.get("utterance", "b4")["isUser"]
+    assert not store.get("utterance", "b2").get("isUser") and not store.get("utterance", "b3").get("isUser")
+
+
+def test_label_works_with_an_old_or_unknown_conversation_id(app, client):
+    # The phone can hold a stale id for the conversation being recorded; the
+    # lines are labelled by their own ids all the same.
+    now = time.time()
+    _live_lines(app, now, ("c1", 0, 10, "s1"))
+    alice = _person(client)
+    reply = client.patch("/v1/conversations/some-old-id/recording-speakers", headers=AUTH, json={
+        "selections": [{"conversation_id": "some-old-id", "segment_ids": ["c1"], "speaker_id": 0}],
+        "whole_recording": True, "is_user": False, "person_id": alice})
+    assert reply.status_code == 200 and reply.json()["applied_count"] == 1
+    assert app.state.store.get("utterance", "c1")["personId"] == alice
+
+
+def test_label_reports_missing_lines_and_unknown_people(app, client):
+    reply = client.patch("/v1/conversations/x/recording-speakers", headers=AUTH, json={
+        "selections": [{"conversation_id": "x", "segment_ids": ["nope"]}], "is_user": True}).json()
+    assert reply["applied_count"] == 0 and reply["conversations"][0]["error"] == "lines_not_found"
+    put(app, "utterance", "d1", {"text": "hi", "heardAt": time.time(), "duration": 1.0, "speakerId": 0})
+    bad = client.patch("/v1/conversations/x/recording-speakers", headers=AUTH, json={
+        "selections": [{"conversation_id": "x", "segment_ids": ["d1"]}], "person_id": "NOT-A-PERSON"})
+    assert bad.status_code == 422
+
+
+def test_legacy_assign_routes_and_reject(app, client):
+    now = time.time()
+    _live_lines(app, now, ("e1", 0, 20, "s1"), ("e2", 0, 15, "s1"), ("e3", 1, 10, "s1"))
+    live = client.get("/v1/conversations/live", headers=AUTH).json()["conversation"]
+    alice = _person(client)
+    bulk = client.patch(f"/v1/conversations/{live['id']}/segments/assign-bulk", headers=AUTH,
+                        json={"segment_ids": ["e3"], "assign_type": "person_id", "value": alice})
+    assert bulk.status_code == 200 and bulk.json()["id"] == live["id"]
+    assert app.state.store.get("utterance", "e3")["personId"] == alice
+    speaker = client.patch(f"/v1/conversations/{live['id']}/assign-speaker/0?assign_type=is_user&value=true",
+                           headers=AUTH, json={"segment_ids": ["e1"]})
+    assert speaker.status_code == 200
+    assert app.state.store.get("utterance", "e2")["isUser"] is True
+    rejected = client.post(f"/v1/conversations/{live['id']}/speakers/1/reject", headers=AUTH,
+                           json={"kind": "not_person", "person_id": alice, "segment_ids": ["e3"]})
+    assert rejected.status_code == 200
+    assert app.state.store.get("utterance", "e3")["personId"] is None
+    gone = client.patch(f"/v1/conversations/{live['id']}/segments/assign-bulk", headers=AUTH,
+                        json={"segment_ids": ["e1"], "assign_type": "not_a_person"})
+    assert gone.status_code == 200 and app.state.store.get("utterance", "e1")["isUser"] is False
+
+
+def test_live_stream_carries_a_named_voice_to_new_lines(app, client):
+    pcm = (np.clip(speech_and_silence(), -1, 1) * 32767).astype("<i2").tobytes()
+    alice = _person(client)
+    with client.websocket_connect("/v4/listen?sample_rate=16000&codec=pcm16", headers=AUTH) as ws:
+        ws.send_bytes(pcm)
+        first = json.loads(ws.receive_text())[0]
+        assert first["person_id"] is None and first["is_user"] is False
+        ws.send_text(json.dumps({"type": "speaker_assigned", "speaker_id": first["speaker_id"],
+                                 "person_id": alice, "segment_ids": [first["id"]]}))
+        ws.send_bytes(pcm)
+        second = json.loads(ws.receive_text())[0]
+        ws.send_text(json.dumps({"type": "CloseStream"}))
+    assert second["person_id"] == alice and second["speaker_label_source"] == "carried"
+    saved = app.state.store.get("utterance", second["id"])
+    assert saved["personId"] == alice and saved["stream"].startswith("omi-")
