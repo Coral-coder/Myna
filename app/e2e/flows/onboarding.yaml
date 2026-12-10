@@ -1,0 +1,63 @@
+# E2E Flow: Pocket is the mobile first-run journey after auth and consent.
+version: 2
+name: onboarding
+description: First-run Pocket onboarding from consent to Home on the dev app
+app: com.friend.ios.dev
+evidence:
+  video: true
+covers:
+  - app/lib/pages/onboarding/wrapper.dart
+  - app/lib/pages/onboarding/auth.dart
+  - app/lib/pages/onboarding/ai_consent_widget.dart
+  - app/lib/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart
+  - app/lib/pages/onboarding/name/name_widget.dart
+  - app/lib/pages/onboarding/permissions/permission_priming_step.dart
+  - app/lib/pages/onboarding/primary_language/primary_language_widget.dart
+  - app/lib/pages/onboarding/variants/pocket/pocket_pairing_step.dart
+  - app/lib/pages/onboarding/first_memory/first_memory_step.dart
+  - app/lib/pages/onboarding/found_omi/found_omi_widget.dart
+  - app/lib/pages/voice_profile/teach_voice_view.dart
+preconditions:
+  - Use a fresh test account on the local or dev backend.
+  - Sign in through Auth and start at AI Consent. The configured signup offer may appear before the steps.
+
+steps:
+  - id: S1
+    name: Consent and name
+    do: "Accept AI Consent and dismiss any signup offer. If asked for a name, fill the name and continue."
+    evidence:
+      - screenshot: step-S1.webp
+
+  - id: S2
+    name: Permission screens
+    do: "Continue through the notifications and location screens. The app skips grants already held."
+    evidence:
+      - screenshot: step-S2.webp
+
+  - id: S3
+    name: Primary language
+    do: "Choose English and continue to pairing."
+    evidence:
+      - screenshot: step-S3.webp
+
+  - id: S4
+    name: Continue without pairing
+    do: "Use the pairing screen's skip path. Verify the first-conversation screen opens."
+    evidence:
+      - screenshot: step-S4.webp
+
+  - id: S5
+    name: First conversation
+    do: "Verify the first-conversation voice screen, then skip it to exercise the no-device path."
+    evidence:
+      - screenshot: step-S5.webp
+
+  - id: S6
+    name: Survey and Home
+    do: "Skip or answer the acquisition survey. Verify the app opens Home."
+    verify: true
+    expect:
+      - kind: interactive_count
+        min: 4
+    evidence:
+      - screenshot: step-S6.webp
