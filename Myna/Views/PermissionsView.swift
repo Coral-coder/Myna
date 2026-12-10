@@ -13,26 +13,23 @@ struct PermissionsView: View {
 
     var body: some View {
         ZStack {
-            AuroraBackground(energy: 0.7)
+            Omi.surface0.ignoresSafeArea()
 
-            VStack(spacing: 26) {
+            VStack(spacing: Omi.Space.xl) {
                 Spacer()
 
-                ListeningOrb(isListening: false, isComposing: false, level: 0)
-                    .scaleEffect(0.72)
-                    .frame(height: 170)
-
-                VStack(spacing: 8) {
-                    Text("Welcome to MYNA")
-                        .font(MynaTheme.display(28, weight: .heavy))
-                        .auroraText()
-                    Text("A second brain that listens for you — notes,\nlists, reminders and plans, all on this iPhone.")
-                        .font(.system(size: 14, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .multilineTextAlignment(.center)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Welcome to Myna")
+                        .font(Omi.Font.title1)
+                        .foregroundStyle(Omi.textPrimary)
+                    Text("A second brain that listens for you: notes, lists, reminders and plans, all on this iPhone.")
+                        .font(Omi.Font.title3.weight(.medium))
+                        .foregroundStyle(Omi.textSecondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Omi.Space.lg)
 
-                VStack(spacing: 12) {
+                VStack(spacing: Omi.Space.xs) {
                     permissionRow(
                         icon: "mic.fill",
                         tint: MynaTheme.cyan,
@@ -62,51 +59,46 @@ struct PermissionsView: View {
                         granted: true
                     )
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, Omi.Space.md)
 
                 Spacer()
 
                 Button(action: begin) {
                     HStack {
-                        if requesting { ProgressView().tint(MynaTheme.void) }
-                        Text(micAndSpeechGranted ? "Enter Myna" : "Begin the Experience")
-                            .font(MynaTheme.display(16, weight: .bold))
+                        if requesting { ProgressView().tint(Omi.onAccent) }
+                        Text(micAndSpeechGranted ? "Enter Myna" : "Get started")
                     }
-                    .foregroundStyle(MynaTheme.void)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(Capsule().fill(MynaTheme.auroraGradient))
-                    .shadow(color: MynaTheme.magenta.opacity(0.6), radius: 16, y: 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(OmiButtonStyle(variant: .primary))
                 .disabled(requesting)
-                .padding(.horizontal, 32)
-                .padding(.bottom, 36)
+                .padding(.horizontal, Omi.Space.md)
+                .padding(.bottom, Omi.Space.xl)
             }
         }
     }
 
     private func permissionRow(icon: String, tint: Color, title: String, detail: String, granted: Bool) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 18))
-                .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(tint.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 2) {
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Omi.textPrimary)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: Omi.Radius.md, style: .continuous).fill(Omi.surface2))
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(Omi.Font.callout)
+                    .foregroundStyle(Omi.textPrimary)
                 Text(detail)
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .font(Omi.Font.footnote)
+                    .foregroundStyle(Omi.textTertiary)
             }
             Spacer()
-            Image(systemName: granted ? "checkmark.circle.fill" : "circle.dotted")
-                .foregroundStyle(granted ? MynaTheme.mint : .white.opacity(0.3))
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(granted ? Omi.success : Omi.textDisabled)
         }
         .padding(14)
-        .glassCard(cornerRadius: 18, glow: tint)
+        .omiCard(radius: Omi.Radius.xl)
     }
 
     private func begin() {

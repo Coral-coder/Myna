@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Backstage: tune how Myna listens, composes and schedules.
+/// Backstage, Myna's settings: tune how Myna listens, composes and
+/// schedules, and set up the Bee Bracelet. Each group is an Omi settings card.
 struct SettingsView: View {
     @AppStorage("myna.silenceThreshold") private var silenceThreshold: Double = 90
     @AppStorage("myna.maxSegmentMinutes") private var maxSegmentMinutes: Int = 20
@@ -28,7 +29,6 @@ struct SettingsView: View {
     @EnvironmentObject private var whisper: WhisperTranscriber
     @EnvironmentObject private var neuralVoice: NeuralVoice
     @EnvironmentObject private var brain: MynaBrain
-    @EnvironmentObject private var themeStore: ThemeStore
 
     /// The installed system voices, enumerated once. `AVSpeechSynthesisVoice
     /// .speechVoices()` is slow and was being called on every render of this
@@ -70,13 +70,7 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
-                Text("Backstage")
-                    .font(MynaTheme.display(24, weight: .bold))
-                    .auroraText()
-                    .padding(.top, 16)
-
-                appearanceCard
+            VStack(spacing: Omi.Space.md) {
                 assistantCard
                 naturalVoicesCard
                 listeningCard
@@ -89,55 +83,14 @@ struct SettingsView: View {
                 privacyCard
                 aboutCard
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
+            .padding(.horizontal, Omi.Space.md)
+            .padding(.top, Omi.Space.xs)
+            .padding(.bottom, Omi.Space.xl)
         }
         .scrollIndicators(.hidden)
         .task {
             if cachedVoices.isEmpty { cachedVoices = brain.voice.availableVoices() }
         }
-    }
-
-    private var appearanceCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionHeading(icon: "paintbrush.pointed.fill", title: "Appearance", tint: MynaTheme.cyan)
-            Text("Pick how loud Myna looks.")
-                .font(.system(size: 12, design: .rounded))
-                .foregroundStyle(.white.opacity(0.5))
-            HStack(spacing: 10) {
-                ForEach(MynaThemeStyle.allCases) { style in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.25)) { themeStore.style = style }
-                    } label: {
-                        VStack(spacing: 6) {
-                            Text(style.label)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            Circle()
-                                .fill(themeStore.style == style ? MynaTheme.cyan : .white.opacity(0.25))
-                                .frame(width: 6, height: 6)
-                        }
-                        .foregroundStyle(themeStore.style == style ? .white : .white.opacity(0.55))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(themeStore.style == style ? MynaTheme.cyan.opacity(0.12) : .white.opacity(0.05))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(themeStore.style == style ? MynaTheme.cyan.opacity(0.5) : .clear, lineWidth: 1)
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Text(themeStore.style.blurb)
-                .font(.system(size: 12, design: .rounded))
-                .foregroundStyle(.white.opacity(0.45))
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(glow: MynaTheme.cyan)
     }
 
     private var naturalVoicesCard: some View {
@@ -207,7 +160,7 @@ struct SettingsView: View {
                     .foregroundStyle(.white)
                     .textContentType(.givenName)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.06)))
+                    .background(RoundedRectangle(cornerRadius: Omi.Radius.md, style: .continuous).fill(Omi.surface2))
             }
 
             Toggle(isOn: $micEnabled) {
@@ -248,7 +201,7 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.06)))
+                        .background(RoundedRectangle(cornerRadius: Omi.Radius.md, style: .continuous).fill(Omi.surface2))
                         .onChange(of: customWakeWord) { _, _ in AppServices.applyCustomWakeWords() }
                     Text("Leave blank to use “Myna”. Set your own word or short phrase (e.g. your name, or “hey scribe”). Pick something distinct and two or more syllables so it’s easy to hear; separate several with commas. Your word is used alongside “Myna”. This is also the name it answers to.").settingsCaption()
                 }
@@ -261,7 +214,7 @@ struct SettingsView: View {
                     .font(.system(size: 14, design: .rounded))
                     .foregroundStyle(.white)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.06)))
+                    .background(RoundedRectangle(cornerRadius: Omi.Radius.md, style: .continuous).fill(Omi.surface2))
                 Text("Optional. Shapes its personality and tone — it keeps its name, its skills and the way it takes actions, this just changes how it feels to talk to. Leave blank for the default.").settingsCaption()
             }
 
@@ -501,10 +454,9 @@ struct SettingsView: View {
 
     private var aboutCard: some View {
         VStack(spacing: 6) {
-            Text("MYNA")
-                .font(MynaTheme.display(16, weight: .heavy))
-                .tracking(8)
-                .auroraText()
+            Text("Myna")
+                .font(Omi.Font.headline)
+                .foregroundStyle(Omi.textPrimary)
             Text("Your on-device second brain.\nNamed for the myna bird — a brilliant listener.")
                 .settingsCaption()
                 .multilineTextAlignment(.center)
@@ -516,13 +468,15 @@ struct SettingsView: View {
 }
 
 private extension Text {
+    /// Omi settings row title.
     func settingsLabel() -> Text {
-        font(.system(size: 14, weight: .medium, design: .rounded))
-            .foregroundColor(.white.opacity(0.9))
+        font(Omi.Font.callout)
+            .foregroundColor(Omi.textPrimary)
     }
 
+    /// Omi settings row subtitle: footnote in the tertiary ink.
     func settingsCaption() -> Text {
-        font(.system(size: 12, design: .rounded))
-            .foregroundColor(.white.opacity(0.5))
+        font(Omi.Font.footnote)
+            .foregroundColor(Omi.textTertiary)
     }
 }

@@ -7,7 +7,7 @@ struct ModelHubView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
+            VStack(spacing: Omi.Space.sm) {
                 header
 
                 ForEach(ModelCatalog.all) { model in
@@ -16,41 +16,34 @@ struct ModelHubView: View {
 
                 storageFooter
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
+            .padding(.horizontal, Omi.Space.md)
+            .padding(.top, Omi.Space.xs)
+            .padding(.bottom, Omi.Space.xl)
         }
         .scrollIndicators(.hidden)
         .onAppear { modelManager.refreshInstalledStates() }
     }
 
     private var header: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "cpu.fill")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(MynaTheme.auroraGradient)
-                .shadow(color: MynaTheme.cyan.opacity(0.7), radius: 12)
-                .padding(.top, 16)
-            Text("Neural Core")
-                .font(MynaTheme.display(24, weight: .bold))
-                .auroraText()
-            Text("Choose the mind behind Myna. Apple Intelligence is built in; the others download once from Hugging Face and run on this iPhone's GPU — offline, private, yours.")
-                .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(.white.opacity(0.6))
-                .multilineTextAlignment(.center)
-        }
+        Text("Choose the mind behind Myna. Apple Intelligence is built in; the others download once from Hugging Face and run on this iPhone's GPU: offline, private, yours.")
+            .font(Omi.Font.subhead)
+            .foregroundStyle(Omi.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Omi.Space.xxs)
+            .padding(.bottom, Omi.Space.xxs)
     }
 
     private var storageFooter: some View {
         HStack {
             Image(systemName: "internaldrive")
-                .foregroundStyle(MynaTheme.gold)
+                .foregroundStyle(Omi.textSecondary)
             Text("On-device model storage: \(ByteCountFormatter.string(fromByteCount: modelManager.totalBytesOnDisk, countStyle: .file))")
-                .font(.system(size: 12, design: .rounded))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(Omi.Font.footnote)
+                .foregroundStyle(Omi.textSecondary)
             Spacer()
         }
         .padding(16)
-        .glassCard(cornerRadius: 18, glow: MynaTheme.gold)
+        .glassCard(cornerRadius: Omi.Radius.lg)
     }
 }
 
@@ -72,11 +65,11 @@ private struct ModelCard: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(model.displayName)
-                        .font(MynaTheme.display(17, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(Omi.Font.headline)
+                        .foregroundStyle(Omi.textPrimary)
                     Text(model.family)
-                        .font(.system(size: 12, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(Omi.Font.footnote)
+                        .foregroundStyle(Omi.textTertiary)
                 }
                 Spacer()
                 if let badge = model.badge {
@@ -85,11 +78,11 @@ private struct ModelCard: View {
             }
 
             Text(model.blurb)
-                .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(.white.opacity(0.65))
+                .font(Omi.Font.subhead)
+                .foregroundStyle(Omi.textSecondary)
                 .lineSpacing(2)
 
-            HStack(spacing: 8) {
+            ChipFlow(spacing: 8) {
                 GlowChip(text: model.parameters, icon: "memorychip", tint: MynaTheme.cyan)
                 if model.backend == .appleFoundation {
                     GlowChip(text: "No download", icon: "checkmark.seal", tint: MynaTheme.mint)
@@ -108,9 +101,9 @@ private struct ModelCard: View {
 
             actionRow
         }
-        .padding(18)
+        .padding(Omi.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 22, glow: isActive ? MynaTheme.mint : MynaTheme.cyan)
+        .glassCard(cornerRadius: Omi.Radius.lg)
         .overlay(alignment: .topTrailing) {
             if isActive {
                 Image(systemName: "sparkle")
@@ -162,7 +155,7 @@ private struct ModelCard: View {
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 13))
-                            .foregroundStyle(.red.opacity(0.8))
+                            .foregroundStyle(Omi.danger)
                     }
                     .buttonStyle(.plain)
                 }
@@ -172,7 +165,7 @@ private struct ModelCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(message)
                     .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(model.backend == .appleFoundation ? MynaTheme.gold : .red.opacity(0.9))
+                    .foregroundStyle(model.backend == .appleFoundation ? MynaTheme.gold : Omi.danger)
                     .lineLimit(3)
                 actionButton(model.backend == .appleFoundation ? "Check Again" : "Retry", icon: "arrow.clockwise", gradient: false) {
                     modelManager.downloadAndLoad(model)
@@ -181,22 +174,13 @@ private struct ModelCard: View {
         }
     }
 
+    /// Omi's compact pill buttons: primary (white) to download, secondary
+    /// (`surface2`) for the rest.
     private func actionButton(_ title: String, icon: String, gradient: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(MynaTheme.display(13, weight: .semibold))
-                .foregroundStyle(gradient ? MynaTheme.void : MynaTheme.cyan)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background {
-                    if gradient {
-                        Capsule().fill(MynaTheme.auroraGradient)
-                    } else {
-                        Capsule().strokeBorder(MynaTheme.cyan.opacity(0.6), lineWidth: 1)
-                    }
-                }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OmiButtonStyle(variant: gradient ? .primary : .secondary, compact: true, pill: true))
     }
 
     private func badgeIcon(_ badge: CatalogModel.Badge) -> String {
