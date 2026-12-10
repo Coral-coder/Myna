@@ -4,13 +4,16 @@ name: Release Myna Server
 # manifest naming its version and checksum, to the `server-latest` release.
 # Running servers check that manifest and update themselves.
 
+# Publishes automatically on every push that changes the server (after the
+# tests below pass), so running servers pull the update themselves within ~10
+# minutes — no manual step. Still runnable by hand too.
 on:
   workflow_dispatch:
   push:
-    branches: [main, bee-remember-login]
+    branches: [tailscale-ios]
     paths:
-      - server/**
-      - .github/workflows/server-release.yml
+      - 'server/**'
+      - '.github/workflows/server-release.yml'
 
 permissions:
   contents: write
@@ -37,8 +40,9 @@ jobs:
       - name: Test the worker
         working-directory: server
         run: |
-          pip install -q fastapi uvicorn httpx numpy pytest
+          pip install -q fastapi uvicorn websockets httpx numpy pytest pynacl qrcode
           python -m pytest -q tests
+          python tests/check_llama_flags.py
 
       - name: Pack the worker into the launcher
         working-directory: server

@@ -8,6 +8,8 @@ final class NotesEngine {
     /// The structured note as the model emits it (JSON).
     struct ComposedNote: Codable {
         var title: String
+        var emoji: String?
+        var category: String?
         var overview: String
         var detailed_notes: String
         var key_points: [String]?
@@ -137,6 +139,15 @@ final class NotesEngine {
         isPlaceholder(s) ? "" : s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The first emoji character the model offered (it sometimes adds words).
+    static func cleanEmoji(_ s: String?) -> String {
+        guard let s else { return "" }
+        for scalar in s.unicodeScalars where scalar.properties.isEmoji && scalar.value > 0x238C {
+            return String(scalar)
+        }
+        return ""
+    }
+
     /// A list with placeholders and blanks dropped.
     static func cleanedList(_ xs: [String]?) -> [String] {
         (xs ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !isPlaceholder($0) }
@@ -184,8 +195,10 @@ final class NotesEngine {
             modelName: modelName,
             sourceRef: sourceRef
         )
+        note.emoji = Self.cleanEmoji(composed.emoji)
+        note.category = Self.cleaned(composed.category ?? "").lowercased()
         note.placeName = context.place
-        note.people = context.people.map(\.summary)
+        note.people = context.people.map(\.fullName)
         note.photoIdentifiers = context.photoIdentifiers
         let reminders = (composed.reminders ?? [])
             .filter { !Self.isPlaceholder($0.text) }
@@ -256,6 +269,8 @@ final class NotesEngine {
         Produce a JSON object with exactly these keys:
         {
           "title": "short, vivid title for this conversation",
+          "emoji": "a single emoji that captures this conversation",
+          "category": "one lowercase word for the kind of conversation (work, personal, health, family, social, finance, learning, errands, idea, other)",
           "overview": "2-3 sentence summary",
           "detailed_notes": "thorough narrative notes covering everything substantive that was discussed, organized into short paragraphs; preserve names, numbers, dates and context",
           "key_points": ["the most important takeaways"],

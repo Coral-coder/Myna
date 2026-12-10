@@ -37,6 +37,9 @@ final class ConversationNote {
     var startedAt: Date = Date.now
     var endedAt: Date = Date.now
     var title: String = ""
+    /// A single emoji and a one-word category, like Omi's cards.
+    var emoji: String = ""
+    var category: String = ""
     var overview: String = ""
     var detailedNotes: String = ""
     var keyPoints: [String] = []

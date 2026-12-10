@@ -16,12 +16,18 @@ import (
 // rights). The server joins your private network as "myna-server" and listens
 // only there; requests are passed to the Python worker on this computer.
 
+// workerProxy passes requests to the worker on whatever port it was given
+// this run (see ports.go), read at each request.
 func workerProxy() *httputil.ReverseProxy {
-	target, _ := url.Parse("http://127.0.0.1:" + workerPort)
-	return httputil.NewSingleHostReverseProxy(target)
+	return &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		target, _ := url.Parse("http://127.0.0.1:" + currentWorkerPort())
+		r.SetURL(target)
+		r.Out.Host = r.In.Host
+		r.SetXForwarded()
+	}}
 }
 
-func runTailnet(ctx context.Context, st *status) {
+func runTailnet(ctx context.Context, st *status, settings *launcherSettings) {
 	server := &tsnet.Server{
 		Dir:      sub("tsnet"),
 		Hostname: "myna-server",
@@ -85,6 +91,13 @@ func runTailnet(ctx context.Context, st *status) {
 	})
 	st.logf("On your private network as %s (%s).", name, ip4)
 
+	// The Omi app can transcribe through this server: it streams audio to a
+	// wss:// URL, so that endpoint needs a real certificate. Serve it on this
+	// same Tailscale node's :443 — on the private network only by default, or
+	// out to the internet (Funnel) when switched on. It carries nothing but
+	// the secret-protected /stt path.
+	go serveOmi(ctx, server, st, settings)
+
 	listener, err := server.Listen("tcp", ":80")
 	if err != nil {
 		st.set(func(s *status) { s.Tailnet = "Could not listen: " + err.Error() })
@@ -133,6 +146,62 @@ func runLAN(ctx context.Context, st *status) {
 	}()
 	st.set(func(s *status) { s.LANAddress = lanIP() })
 	_ = httpServer.Serve(listener)
+}
+
+// serveOmi runs the Omi transcription endpoint over HTTPS on this Tailscale
+// node. With Funnel off (the default) it is reachable only from your own
+// Tailscale network, with nothing exposed to the internet; with Funnel on it
+// is reachable from the internet too, still only at the secret /stt path.
+func serveOmi(ctx context.Context, server *tsnet.Server, st *status, settings *launcherSettings) {
+	var listener net.Listener
+	var err error
+	port := ""
+	if settings.Funnel {
+		// Funnel is limited to these three ports. This node is created and used
+		// only by Myna, so :443 is normally free; the others are a fallback.
+		for _, addr := range []string{":443", ":8443", ":10000"} {
+			if listener, err = server.ListenFunnel("tcp", addr); err == nil {
+				if addr != ":443" {
+					port = addr[1:]
+				}
+				break
+			}
+		}
+	} else {
+		listener, err = server.ListenTLS("tcp", ":443")
+	}
+	if err != nil {
+		st.set(func(s *status) { s.OmiState = "Couldn't start: " + err.Error() })
+		st.logf("Omi endpoint could not start: %v", err)
+		return
+	}
+	defer listener.Close()
+
+	httpServer := &http.Server{Handler: omiOnly(workerProxy())}
+	go func() {
+		<-ctx.Done()
+		_ = httpServer.Close()
+	}()
+	where := "On your private network only — nothing is exposed to the internet"
+	if settings.Funnel {
+		where = "On the internet through Funnel, protected by the secret"
+	}
+	st.set(func(s *status) { s.OmiState = where; s.OmiPort = port })
+	st.logf("Omi transcription endpoint ready (%s).", where)
+	_ = httpServer.Serve(listener)
+}
+
+// omiOnly passes only the Omi transcription path to the worker and hides
+// everything else, so this listener reveals nothing but the secret-protected
+// endpoint even when it is exposed to the internet.
+func omiOnly(proxy http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stt" || strings.HasPrefix(r.URL.Path, "/stt/") {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
 }
 
 // lanIP is this computer's address on the home network, for the pairing link.

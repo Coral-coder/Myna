@@ -7,37 +7,49 @@ package main
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 )
 
 func main() {
-	background, windowOnly := false, false
+	background, windowOnly, afterUpdate := false, false, false
 	for _, arg := range os.Args[1:] {
 		switch arg {
+		case "--after-update":
+			afterUpdate = true
 		case "--background":
 			background = true
 		case "--window":
 			windowOnly = true
 		}
 	}
+	applyPortSettings(loadSettings())
 	if windowOnly {
+		findRunningWindowPort()
 		runWindow()
 		return
 	}
 
-	// One server at a time. If the status port is taken, the server is already
-	// running, so this copy just becomes its window.
-	listener, err := net.Listen("tcp", "127.0.0.1:"+uiPort)
-	if err != nil {
+	// One server at a time. If another Myna Server already holds the window
+	// port, this copy just becomes its window. Another program on that port
+	// is stepped around (ports.go), never mistaken for Myna.
+	listener, running := claimWindowPort(afterUpdate)
+	if running {
 		runWindow()
 		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+
+	// This copy is the server. Any other copy still running is a window left
+	// from before an update, running the old exe: close it (it would block the
+	// next update) and open a fresh one in its place.
+	if closeOtherCopies() > 0 {
+		background = false
+	}
+	cleanOldCopies()
 
 	st := &status{Version: version, Setup: "Starting", Tailnet: "Starting"}
 	settings := loadSettings()
@@ -54,7 +66,7 @@ func main() {
 
 	go func() { _ = http.Serve(listener, statusPage(st, token, &settings)) }()
 	go updateLoop(ctx, st)
-	go runTailnet(ctx, st)
+	go runTailnet(ctx, st, &settings)
 	if settings.AllowLAN {
 		go runLAN(ctx, st)
 	}

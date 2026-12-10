@@ -36,10 +36,35 @@ func readToken() (string, error) {
 	return token, os.WriteFile(path, raw, 0o600)
 }
 
+// omiSecret returns the Omi custom-STT secret the worker generated in
+// config.json. Empty until the worker has started once and written it.
+func omiSecret() string {
+	settings := map[string]any{}
+	if raw, err := os.ReadFile(sub("config.json")); err == nil {
+		_ = json.Unmarshal(raw, &settings)
+	}
+	if secret, ok := settings["omi_stt_secret"].(string); ok {
+		return secret
+	}
+	return ""
+}
+
 // launcherSettings are the launcher's own switches, kept apart from the
 // worker's config so neither overwrites the other.
 type launcherSettings struct {
 	AllowLAN bool `json:"allow_lan"`
+	// Funnel exposes the Omi transcription endpoint (/stt) to the public
+	// internet through Tailscale Funnel, for when the phone isn't on your
+	// private network. Off by default: the endpoint is then reachable only
+	// from your own Tailscale network, with nothing exposed to the internet.
+	Funnel bool `json:"funnel,omitempty"`
+	// The window's password, kept only as a bcrypt hash. Delete this entry
+	// from launcher.json to choose a new password.
+	PasswordHash string `json:"password_hash,omitempty"`
+	// Ports on this computer, if the defaults in ports.go clash with
+	// something else. Leave out to use the defaults.
+	WindowPort  int `json:"window_port,omitempty"`
+	NetworkPort int `json:"home_network_port,omitempty"`
 }
 
 func loadSettings() launcherSettings {

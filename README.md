@@ -12,6 +12,16 @@ Named for the myna bird: a brilliant listener.
 
 ---
 
+## The new Flutter Myna (in progress)
+
+`app/` holds the next Myna: Omi's open-source app, made into Myna, with Myna's
+Bee bracelet and Omi device support. It signs in with your Myna Server pairing
+and has no Firebase. See [app/README.md](app/README.md).
+
+NOTICE: `app/` is based on Omi by Based Hardware
+(https://github.com/BasedHardware/omi), used under the MIT License; see
+[app/LICENSE](app/LICENSE).
+
 ## What it does
 
 | Capability | How |
