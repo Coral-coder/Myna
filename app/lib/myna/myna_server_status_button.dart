@@ -100,6 +100,10 @@ class MynaServerStatusPanel extends StatelessWidget {
               ),
               const SizedBox(height: OmiSpacing.sm),
               Text(status.detail, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+              if (status.isConnected && status.writerTest.isNotEmpty) ...[
+                const SizedBox(height: OmiSpacing.xs),
+                Text(status.writerTest, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+              ],
               if (status.isConnected && status.tailnetState != 'connected') ...[
                 const SizedBox(height: OmiSpacing.xs),
                 Text(status.tailnetLine, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),

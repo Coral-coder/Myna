@@ -70,7 +70,7 @@ STRUCTURE = """You are writing the canonical note for one conversation, for the 
 Return one JSON object and nothing else:
 {"title": "...", "gist": "...", "overview": "...", "emoji": "one emoji", "category": "...",
  "sections": [{"heading": "...", "bullets": ["...", "..."]}],
- "action_items": [{"description": "...", "owner": "", "due_at": "", "context": "", "said_by": "you"}],
+ "action_items": [{"description": "...", "owner": "", "due_at": "", "context": "", "said_by": "you", "quote": "..."}],
  "events": [{"title": "...", "start": "YYYY-MM-DDTHH:MM", "duration_minutes": 30}]}
 
 NOTE BODY
@@ -98,6 +98,7 @@ TITLE, GIST, OVERVIEW, CATEGORY
 ACTION ITEMS
 - Only tasks the owner committed to in their own words, or a request made directly to the owner that the owner agreed to in their own words, including "remind me to ..." and "don't let me forget ...". Other people's tasks, plans and chores are not the owner's, even when the owner could overhear them.
 - said_by: "you" when the commitment is in the owner's own line, "other" otherwise. Only "you" items are kept.
+- quote: the owner's exact words that make the commitment, copied word for word from one transcript line (at least four words, no timestamp or speaker label). An item whose words can't be found in the transcript is thrown away, so never paraphrase here and never write an item you can't quote.
 - description: timeless, specific, verb-led, at most 15 words, with no timing in it. A simple task like "Buy milk" is complete as it is.
 - owner: the actual name when known, else empty. context: one line of why or detail.
 - Leave due_at empty by default. Set it only when a specific calendar date was explicitly committed to; a date merely discussed goes in context. Never invent an hour.
@@ -122,8 +123,9 @@ RULES
 - Anything only heard from nearby media (audiobook, music, tv, podcast) is not about NAME.
 SPEAKER_RULES
 - At most two "interesting" and two "system" memories. Most conversations yield none; an empty list is the right answer when nothing qualifies.
+- quote: the exact words in the conversation the memory rests on, copied word for word from one line (at least four words, no timestamp or speaker label). A memory whose words can't be found is thrown away.
 
-Return one JSON object and nothing else: {"memories": [{"content": "...", "category": "system"}]}"""
+Return one JSON object and nothing else: {"memories": [{"content": "...", "category": "system", "quote": "..."}]}"""
 
 
 def _clock(seconds, fmt: str = "%H:%M") -> str:
@@ -241,6 +243,49 @@ def _same(a: str, b: str) -> bool:
     return SequenceMatcher(None, a.lower(), b.lower()).ratio() > 0.82
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'"))
+
+
+def grounded(quote: str, lines: list[str]) -> bool:
+    """Whether `quote` was really said: nearly all of its words appear, in
+    order, in one of `lines`. Small slips (a dropped "the", a recognizer
+    spelling) are allowed; a paraphrase or an invented sentence is not."""
+    wanted = _words(quote)
+    if len(wanted) < 3:
+        return False
+    for line in lines:
+        said = _words(line)
+        if not said:
+            continue
+        matcher = SequenceMatcher(None, wanted, said, autojunk=False)
+        matched = sum(block.size for block in matcher.get_matching_blocks())
+        if matched >= 0.8 * len(wanted):
+            return True
+    return False
+
+
+def _bare(text: str) -> list[str]:
+    """Transcript lines without their time and speaker label."""
+    out = []
+    for line in text.splitlines():
+        line = re.sub(r"^\[[^\]]*\]\s*(\([a-z]+\)\s*)?", "", line)
+        out.append(line)
+    return out
+
+
+def _owners(text: str, voice_known: bool) -> list[str]:
+    """The lines that can be the wearer's: "You:" lines, and with the voice
+    unknown, unlabelled lines too."""
+    out = []
+    for line in _bare(text):
+        if line.startswith("You:"):
+            out.append(line[4:])
+        elif not voice_known and not re.match(r"^[^:]{1,40}:", line):
+            out.append(line)
+    return out
+
+
 def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_memories: list[str],
             owner: str, write: Generate, cheap: Generate | None = None, known_words: list[str] | None = None,
             store: Store | None = None) -> dict:
@@ -272,7 +317,10 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
         when += ("\nSpellings of names and terms this person uses, for spelling only: use one only where the "
                  "transcript itself says it, and never bring up a name that isn't in the transcript: "
                  + ", ".join(known_words[:40]) + ".")
-    note = _json(write(instructions, f"{when}\n\nTRANSCRIPT:\n{text[:28000]}\n\nJSON:", 1600))
+    # The whole conversation where it fits: the writer cuts to its own context,
+    # keeping the start and the end, only when it has to.
+    note = _json(write(instructions, f"{when}\n\nTRANSCRIPT:\n{text[:45000]}\n\nJSON:", 1600))
+    mine = _owners(text, voice_known)
     record["title"] = str(note.get("title") or "Untitled conversation")[:120]
     record["gist"] = str(note.get("gist") or "")[:160]
     record["overview"] = str(note.get("overview") or "")
@@ -288,6 +336,9 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
             continue
         if str(item.get("said_by") or "you").strip().lower() not in {"you", "owner", "me"}:
             continue   # someone else's task
+        if not grounded(str(item.get("quote") or ""), mine):
+            record.setdefault("dropped", []).append({"kind": "action item", "text": str(item.get("description"))[:200]})
+            continue   # not in the wearer's own words: made up or someone else's
         record["actionItems"].append({key: str(item.get(key) or "") for key in ("description", "owner", "due_at", "context")})
     for event in note.get("events") or []:
         if isinstance(event, dict) and event.get("title") and re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", str(event.get("start") or "")):
@@ -299,7 +350,7 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
         existing = "\n".join(f"- {memory}" for memory in known_memories[:80]) or "(none yet)"
         try:
             found = _json(write(MEMORIES.replace("SPEAKER_RULES", rules).replace("NAME", owner or "the wearer"),
-                                f"EXISTING MEMORIES (do not repeat):\n{existing}\n\nCONVERSATION:\n{text[:20000]}\n\nJSON:", 500))
+                                f"EXISTING MEMORIES (do not repeat):\n{existing}\n\nCONVERSATION:\n{text[:45000]}\n\nJSON:", 500))
         except Exception:
             found = {}
         counts = {"system": 0, "interesting": 0}
@@ -311,6 +362,10 @@ def process(lines: list[dict], names: dict[str, str], songs: list[dict], known_m
             kind = kind if kind in counts else "system"
             if overheard and kind == "system":
                 continue   # nothing the wearer said, so nothing about them
+            # Every memory rests on words that were really said.
+            if not grounded(str(memory.get("quote") or ""), _bare(text)):
+                record.setdefault("dropped", []).append({"kind": "memory", "text": content[:200]})
+                continue
             if (len(content) < 12 or counts[kind] >= 2 or re.search(r"\bspeaker \d", content.lower())
                     or any(_same(content, old) for old in known_memories)
                     or any(_same(content, new["content"]) for new in record["memories"])):

@@ -468,7 +468,7 @@ def test_models_page_assigns_jobs_to_models(stt):
     client.post("/browse/models", headers=AUTH, follow_redirects=False,
                 data={"role": "summary", "repo": "bartowski/Qwen_Qwen3-32B-GGUF",
                       "file": "Qwen_Qwen3-32B-Q4_K_M.gguf", "confirm": "1"})  # dense+big: confirm past the warning
-    assert config.helper_file == "Qwen_Qwen3-4B-Q4_K_M.gguf" and config.llm_file.startswith("Qwen3.6")
+    assert config.helper_file == "Qwen_Qwen3-4B-Q4_K_M.gguf" and config.llm_file == Config.llm_file
     assert config.summary_file == "Qwen_Qwen3-32B-Q4_K_M.gguf" and config.summary_device == "auto"  # placed automatically
     page = client.get("/browse/models", headers=AUTH).text
     assert "HELPER" in page and "SUMMARY" in page and "Stop using" in page
@@ -558,12 +558,17 @@ def test_conversations_are_split_kept_or_discarded_and_written_up_like_omi(stt):
         if instructions.startswith("You will receive a transcript"):
             return "discard = True" if "yeah sure" in prompt else "discard = False"
         if "memory curator" in instructions:
-            return ('{"memories": [{"content": "Sam decided to move the launch to March", "category": "system"},'
-                    ' {"content": "Speaker 1 likes coffee", "category": "system"},'
-                    ' {"content": "Sam decided to move the launch to March.", "category": "system"}]}')
+            return ('{"memories": [{"content": "Sam decided to move the launch to March", "category": "system",'
+                    ' "quote": "we should move the launch to March"},'
+                    ' {"content": "Speaker 1 likes coffee", "category": "system", "quote": "I like coffee"},'
+                    ' {"content": "Sam decided to move the launch to March.", "category": "system",'
+                    ' "quote": "move the launch to March"},'
+                    ' {"content": "Sam is moving to Denver next year", "category": "system",'
+                    ' "quote": "I am moving to Denver"}]}')
         return ('{"title": "Launch moved", "gist": "Launch date pushed to March", "overview": "They agreed to move it.",'
                 ' "emoji": "🚀", "category": "work", "sections": [{"heading": "Decision", "bullets": ["Launch moves to March."]}],'
-                ' "action_items": [{"description": "Tell the team about the new launch date", "owner": "Sam", "due_at": "", "context": "agreed in the call"}],'
+                ' "action_items": [{"description": "Tell the team about the new launch date", "owner": "Sam", "due_at": "", "context": "agreed in the call",'
+                ' "quote": "agreed, I\'ll tell the team"}],'
                 ' "events": [{"title": "Launch", "start": "sometime in March"}]}')
 
     writer = Recorder("big", model)
@@ -580,6 +585,7 @@ def test_conversations_are_split_kept_or_discarded_and_written_up_like_omi(stt):
     assert "Tell the team about the new launch date" in detail and "Blue in Green - Miles Davis" in detail
     assert detail.count("Sam decided to move the launch to March") == 1   # the reworded repeat is dropped
     assert "likes coffee" not in detail                                    # "Speaker 1" never reaches a memory
+    assert "Denver" not in detail                                          # never said, so never a memory
     assert "sometime in March" not in detail                               # an event needs a real date and time
     assert "Sam" in [a for a in asked if "memory curator" in a[0]][0][0]   # memories are about the named wearer
     assert app.state.run_conversations(10) == 0                            # nothing is written up twice
@@ -965,12 +971,17 @@ def test_heavy_default_moves_to_a_lighter_model_and_falls_back_if_it_cannot_load
                               "llm_repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
                               "llm_file": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"}))
     config = Config.load(path)
-    # The big hybrid writer is kept (lean layers relieve the card, not downgrading the model).
-    assert config.llm_file == "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
+    # The big hybrid writer gave way to the one that sticks closest to what was
+    # said, and stays as the fallback.
+    assert config.llm_file == Config.llm_file and config.llm_fallback_file == "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
     assert config.simple_mode is True and config.blend is False and config.speakers is True
 
-    # A model chosen by hand is not moved.
+    # A model chosen by hand is moved once, to the writer that adds least that
+    # wasn't said, and kept to go back to; after that it is left alone.
     path.write_text(js.dumps({"token": "x" * 20, "upgraded_to": "big-and-speakers", "llm_file": "phi-4-Q4_K_M.gguf"}))
+    moved = Config.load(path)
+    assert moved.llm_file == Config.llm_file and moved.llm_previous_file == "phi-4-Q4_K_M.gguf"
+    path.write_text(js.dumps({"token": "x" * 20, "upgraded_to": "faithful-writer", "llm_file": "phi-4-Q4_K_M.gguf"}))
     assert Config.load(path).llm_file == "phi-4-Q4_K_M.gguf"
 
     # If the main model can't load, the fallback is used.
@@ -1084,7 +1095,9 @@ def test_existing_setups_get_the_larger_context_once(tmp_path):
     path.write_text(js.dumps({"token": "x" * 20, "upgraded_to": "qwen3.6-mtp", "llm_context": 8192,
                               "llm_file": "phi-4-Q4_K_M.gguf"}))
     config = Config.load(path)
-    assert config.llm_context == 16384 and config.llm_file == "phi-4-Q4_K_M.gguf" and config.upgraded_to == "omi-models-auto"
+    assert config.llm_context == 16384 and config.upgraded_to == "faithful-writer"
+    # The writer moves to the one that adds least that wasn't said; the old one is kept to go back to.
+    assert config.llm_file == Config.llm_file and config.llm_previous_file == config.llm_fallback_file == "phi-4-Q4_K_M.gguf"
     assert config.simple_mode is True and config.blend is False and config.speakers is True
     # Omi's recognizer, kept, and every job placed by measured speed.
     assert config.stt_model == "sherpa:parakeet-v3" and config.auto_tune is False

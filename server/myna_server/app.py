@@ -94,6 +94,12 @@ def create_app(
     def chosen(model) -> bool:
         return model is not None and getattr(model, "chosen", True)
 
+    def _writer_test_line() -> str:
+        """The writing model's own test on this PC, in one line, or empty."""
+        from . import writer_test
+
+        return writer_test.line(writer_test.last(getattr(writer, "_file", "") or ""))
+
     # -- recognizers working together -------------------------------------------
 
     learning = blend.Learning(learning_path)
@@ -217,6 +223,8 @@ def create_app(
             "uptime": round(time.time() - started),
             "transcriber": transcriber.name,
             "writer": writer.name,
+            # The writing model's own speed test on this PC, in one line (empty until it has run).
+            "writer_test": _writer_test_line(),
             "records": sum(store.counts().values()),
             **stats,
         }
@@ -550,6 +558,8 @@ def create_app(
             "transcriber_status": getattr(transcriber, "status", ""),
             "writer": writer.name,
             "writer_status": getattr(writer, "status", ""),
+            "writer_test": _writer_test_line(),
+            "writer_test_status": writer_test_state["status"],
             "voices_status": getattr(voices, "status", "") if voices is not None else "",
             "helper": getattr(helper, "name", "") if chosen(helper) else "",
             "helper_status": getattr(helper, "status", "") if helper is not None else "",
@@ -806,6 +816,44 @@ def create_app(
         return settled
 
     app.state.run_placement = run_placement
+
+    # -- the writing model's own test on this PC (writer_test.py) ---------------
+
+    writer_test_state = {"running": False, "status": ""}
+
+    def run_writer_test(now: float | None = None, force: bool = False) -> dict:
+        """Write up a fixed test conversation once per writing model, while
+        things are quiet (or now, from the Models page), and keep its speed."""
+        from . import placement, writer_test
+
+        now = now or time.time()
+        model_file = getattr(writer, "_file", "")
+        if writer_test_state["running"] or not chosen(writer) or not hasattr(writer, "last_timings"):
+            return {}
+        if not force and not writer_test.due(model_file):
+            return {}
+        heard = max(store.last_clip_at() if store is not None else 0.0, placement.last_heard())
+        if not force and now - heard < placement.QUIET_SECONDS:
+            return {}
+        writer_test_state.update(running=True, status="Testing the writing model on this PC…")
+        try:
+            result = writer_test.run(writer, now)
+            writer_test_state["status"] = ""
+            return result
+        except Exception as error:
+            writer_test_state["status"] = f"The writer test couldn't run: {str(error)[:200]}"
+            return {}
+        finally:
+            writer_test_state["running"] = False
+
+    app.state.run_writer_test = run_writer_test
+
+    @app.post("/browse/writer-test")
+    async def writer_test_now(_: None = Depends(paired)):
+        from fastapi.responses import RedirectResponse
+
+        threading.Thread(target=run_writer_test, kwargs={"force": True}, daemon=True).start()
+        return RedirectResponse("/browse/models", status_code=303)
 
     @app.post("/browse/place")
     async def place_now(_: None = Depends(paired)):

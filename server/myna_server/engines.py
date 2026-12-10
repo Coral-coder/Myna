@@ -1260,7 +1260,9 @@ class LlamaWriter:
                             {"role": "user", "content": prompt},
                         ],
                         "max_tokens": max_tokens,
-                        "temperature": 0.3,
+                        # Notes, to-dos and memories must say only what was
+                        # said: little randomness, so fewer made-up details.
+                        "temperature": 0.1,
                     }
                 ).encode()
                 request = urllib.request.Request(
@@ -1279,7 +1281,8 @@ class LlamaWriter:
                         prompt = fit_text(prompt, int(len(prompt) * 0.6))
                         continue
                     raise RuntimeError(f"the writing model refused the request ({error.code}): {detail}") from error
-            self._measured(answer.get("timings") or {})
+            self.last_timings = answer.get("timings") or {}
+            self._measured(self.last_timings)
             if self._device == "auto" and self._role != "embedder":
                 # Measured enough here to compare? Then place it again (on the
                 # other device to try it, or where it is best) before the next request.
