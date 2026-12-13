@@ -1,0 +1,107 @@
+name: Omi Bee PR check
+
+# Lives only on the omi-bee-pr-check branch. Builds the Omi app from the
+# Bee pull request (Coral-coder/omi) on a Mac: Bee and device unit tests,
+# the iOS Bluetooth harness tests (swiftc), and an iOS simulator compile.
+# No signing, no upload, nothing from Myna's own app.
+
+on:
+  push:
+    branches: [omi-bee-pr-check]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omi-bee-pr-check
+  cancel-in-progress: true
+
+env:
+  OMI_REF: a1b58c895411c6974552bb0c7fab7f70c5f6b155
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: omi/app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Coral-coder/omi
+          ref: ${{ env.OMI_REF }}
+          path: omi
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Select Xcode 26 or later
+        working-directory: .
+        run: |
+          xcode=$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -z "$xcode" ]; then echo "::error::No Xcode 26+"; ls -d /Applications/Xcode*.app; exit 1; fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+
+      - name: iOS Bluetooth harness tests (compile production Swift with swiftc)
+        working-directory: omi/app/ios
+        run: |
+          set -e
+          for t in test/omi_ble_connection_policy_test.rb test/omi_ble_discovery_naming_test.rb \
+                   test/omi_ble_pairing_policy_test.rb test/omi_ble_energy_policy_test.rb \
+                   test/omi_accessory_picker_policy_test.rb test/safe_foundation_sinks_test.rb \
+                   test/omi_capture_health_test.rb test/native_crash_safety_call_sites_test.rb; do
+            echo "== $t"; ruby "$t"
+          done
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.5
+          cache: true
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            omi/app/ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: ${{ runner.os }}-omi-cocoapods-${{ hashFiles('omi/app/ios/Podfile.lock') }}
+          restore-keys: ${{ runner.os }}-omi-cocoapods-
+
+      - run: flutter pub get
+
+      - name: Prepare compile inputs (Omi's own CI recipe)
+        run: |
+          mkdir -p android/app/src/dev/ android/app/src/prod/ ios/Config/Dev ios/Config/Prod
+          cp lib/firebase_options_local.dart lib/firebase_options_dev.dart
+          cp lib/firebase_options_local.dart lib/firebase_options_prod.dart
+          cp setup/prebuilt/google-services-local.json android/app/src/dev/google-services.json
+          cp setup/prebuilt/google-services-local.json android/app/src/prod/google-services.json
+          cp setup/prebuilt/key.properties android/key.properties
+          cp setup/prebuilt/GoogleService-Info-Local.plist ios/Config/Dev/GoogleService-Info.plist
+          cp setup/prebuilt/GoogleService-Info-Local.plist ios/Config/Prod/GoogleService-Info.plist
+          cp setup/prebuilt/GoogleService-Info-Local.plist ios/Runner/GoogleService-Info.plist
+          printf 'API_BASE_URL=\nUSE_WEB_AUTH=true\nUSE_AUTH_CUSTOM_TOKEN=true\nSTAGING_API_URL=\n' > .dev.env
+          : > .env
+
+      - run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Bee and device unit tests (non-Bee devices included)
+        run: >-
+          flutter test
+          test/unit/bee_cloud_api_test.dart test/unit/bee_encrypted_audio_test.dart
+          test/unit/bee_connection_battery_test.dart test/unit/native_bluetooth_discoverer_bee_test.dart
+          test/unit/native_ble_transport_resync_test.dart test/unit/native_bluetooth_discoverer_plaud_test.dart
+          test/unit/native_bluetooth_discoverer_scan_outcome_test.dart test/services/devices/
+          test/unit/omi_capture_mute_ble_test.dart test/unit/offline_storage_capability_test.dart
+          test/unit/omi_connection_photo_capability_test.dart test/unit/wearable_radio_trace_replay_test.dart
+
+      - name: Pick an iPhone simulator
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k,v in d.items() if "iOS" in k for x in v if x.get("isAvailable") and "iPhone" in x["name"]][-1])')
+          echo "IOS_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+
+      - name: Compile the iPhone app (simulator, debug, dev flavor)
+        run: flutter build ios --simulator --debug --flavor dev --no-codesign -d "$IOS_SIMULATOR_UDID"
