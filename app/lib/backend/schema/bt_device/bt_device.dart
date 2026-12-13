@@ -627,8 +627,8 @@ class BtDevice {
 
   bool get isBeeFirmwareUnsupported {
     if (type != DeviceType.bee) return false;
-    // Encrypted firmware works once the bracelet's audio key has been imported.
-    if (BeeKeyStore.hasKeyCached) return false;
+    // Encrypted firmware works once this bracelet's audio key has been imported.
+    if (BeeKeyStore.hasKeyCached(id)) return false;
     final fw = firmwareRevision;
     if (fw.isEmpty) return false;
     final parts = fw.split('.');
@@ -692,13 +692,8 @@ class BtDevice {
         return _unverifiedFirmwareNote('PLAUD');
 
       case DeviceType.bee:
-        if (isBeeFirmwareUnsupported) {
-          return 'Your $name is running firmware v$firmwareRevision which encrypts its audio.\n\n'
-              'Myna decodes it with the bracelet\'s audio key. If the earlier Myna app already set this bracelet up, '
-              'that key is used automatically. Otherwise open Device settings, tap Bee audio key, and fetch it with your '
-              'Bee login or paste it (hex or base64), then reconnect.\n\n'
-              'Until a key is imported, audio capture will not work with this firmware.';
-        }
+        // Encrypted firmware without a key gets the localized
+        // l10n.beeFirmwareNeedsKey from the pairing screen instead of this note.
         return 'Your $name\'s current firmware works great with Omi.\n\n'
             'We recommend keeping your current firmware and not updating through the Bee app, as newer versions may affect compatibility.\n\n'
             'For the best experience, please keep your current firmware version.';
