@@ -7,10 +7,6 @@ import 'package:cryptography/dart.dart';
 // Byte-level pieces of the Bee bracelet's encrypted audio protocol (firmware
 // 0.6.1 and later). Pure Dart with no Bluetooth, so it is unit-tested on its own.
 //
-// Ported from Shellz's Myna app (Myna/Integrations/Bee: BeeProtocol.swift,
-// BeeCrypto.swift, BeeAudioFraming.swift, BeeManager.swift, BeeCloudAPI.ctrKey).
-// Nothing here goes beyond what Myna's code does.
-//
 // Control framing:
 //   request = [cmd lo][cmd hi][payload]
 //   reply   = [status lo][status hi] ...
@@ -40,10 +36,11 @@ const int beeKeyLength = 16;
 
 /// The full token Bee's firmware accepts on SetEncryptionKey (0xC018) is 108
 /// bytes: magic(4) | device id(8) | AES-128 key(16) | aux(16) | ECDSA sig(64).
-/// Myna only refuses to install anything shorter than 44 bytes; the firmware
-/// itself wants exactly 108 (Myna docs/bee-firmware-notes.md).
+/// The firmware checks the length is exactly 108, that bytes 4..11 match the
+/// chip's own device id, and an ECDSA P-256 signature over the first 44 bytes
+/// made with Bee's key. So a token only works on the bracelet it was issued for,
+/// and nobody but Bee can mint one.
 const int beeTokenLength = 108;
-const int beeMinInstallableTokenLength = 44;
 
 /// Codec byte from GetDeviceState / the 0xA003 event.
 enum BeeCodec { opus, aac, unknown }
@@ -54,8 +51,7 @@ BeeCodec beeCodecFromByte(int b) => switch (b) {
       _ => BeeCodec.unknown,
     };
 
-/// One message off the control characteristic, classified the way Myna's
-/// BeeProtocol.parseControlMessage does it.
+/// One message off the control characteristic.
 class BeeControlMessage {
   /// The 2-byte status or event id at the front of the message.
   final int status;
@@ -70,9 +66,10 @@ class BeeControlMessage {
 
   bool get isOk => status == beeStatusOk && command != null;
   bool get isKeyAlreadySet => status == beeStatusKeyAlreadySet;
-  bool get isFailure => status == beeStatusError || status == beeStatusInvalidParam || status == beeStatusUnknownCommand;
+  bool get isFailure =>
+      status == beeStatusError || status == beeStatusInvalidParam || status == beeStatusUnknownCommand;
 
-  /// A bare 0xC0xx reply (Myna accepts these too, though current firmware wraps them in 0x8000).
+  /// A bare 0xC0xx reply. Current firmware wraps replies in 0x8000, but bare ones are accepted too.
   bool get isBareReply => (status >> 8) == 0xC0;
 
   /// The command this message answers, if it answers one.
@@ -118,27 +115,28 @@ BeeCodec? beeParseDeviceStateCodec(List<int> payload) {
 
 String beeHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-/// What the user imported for this bracelet: either Myna's bare 16-byte AES
-/// key, or the full Bee-signed key token (AES key = token bytes 12..27).
+/// The key material held for a bracelet: either a bare 16-byte AES key, or the
+/// full 108-byte Bee-signed key token (AES key = token bytes 12..27).
 class BeeKeyMaterial {
   final Uint8List bytes;
 
   BeeKeyMaterial._(this.bytes);
 
-  /// Same rule as Myna's BeeCloudAPI.ctrKey: 16 bytes is the key itself, 28 or
-  /// more is a token whose bytes 12..<28 are the key, anything else is unusable.
+  /// Exactly 16 bytes (the key itself) or exactly 108 bytes (the full token).
+  /// Every other length is refused, so a signature or some other field can never
+  /// be stored as a key by mistake.
   static BeeKeyMaterial? fromBytes(List<int> raw) {
     var bytes = List<int>.of(raw);
-    // Myna drops a leading 18 C0 (the 0xC018 command id) when a whole frame is pasted.
-    if (bytes.length >= 2 && bytes[0] == 0x18 && bytes[1] == 0xC0) {
+    // A whole 0xC018 write was pasted: drop the leading command id (18 C0).
+    if (bytes.length == beeTokenLength + 2 && bytes[0] == 0x18 && bytes[1] == 0xC0) {
       bytes = bytes.sublist(2);
     }
-    if (bytes.length != beeKeyLength && bytes.length < 28) return null;
+    if (bytes.length != beeKeyLength && bytes.length != beeTokenLength) return null;
     return BeeKeyMaterial._(Uint8List.fromList(bytes));
   }
 
   /// Parses pasted text. Hex (any spacing, colons, an optional 0x per byte) is
-  /// read the way Myna reads it. Text that is not hex is tried as base64. Returns
+  /// accepted. Text that is not hex is tried as base64. Returns
   /// null when neither gives a usable length.
   static BeeKeyMaterial? parse(String input) {
     final trimmed = input.trim();
@@ -168,15 +166,29 @@ class BeeKeyMaterial {
   /// The 16-byte AES-128-CTR audio key.
   Uint8List get ctrKey => bytes.length == beeKeyLength ? bytes : Uint8List.sublistView(bytes, 12, 28);
 
-  bool get isToken => bytes.length != beeKeyLength;
+  bool get isToken => bytes.length == beeTokenLength;
 
-  /// Whether this can be written to an unsealed bracelet with 0xC018. Myna's
-  /// rule: only a token of at least 44 bytes, never a bare key.
-  bool get isInstallable => isToken && bytes.length >= beeMinInstallableTokenLength;
+  /// Whether this can be written to an unsealed bracelet with 0xC018: only the
+  /// full token, never a bare key.
+  bool get isInstallable => isToken;
+
+  /// The bracelet device id a token was issued for (token bytes 4..11, hex), or
+  /// null for a bare key, which carries no device id.
+  String? get deviceIdHex => isToken ? beeHex(bytes.sublist(4, 12)) : null;
+
+  /// Whether this is a token issued for the bracelet with [secureDeviceIdHex].
+  /// Never true for a bare key: it names no bracelet, so only decrypted audio
+  /// can show that it is this bracelet's.
+  bool isBoundTo(String secureDeviceIdHex) => deviceIdHex == secureDeviceIdHex.toLowerCase();
+
+  /// Whether this is a token issued for a different bracelet. False for a bare
+  /// key, which names none.
+  bool isForAnotherBracelet(String secureDeviceIdHex) {
+    final id = deviceIdHex;
+    return id != null && id != secureDeviceIdHex.toLowerCase();
+  }
 
   String get hex => beeHex(bytes);
-
-  String get description => isToken ? '${bytes.length}-byte Bee token (AES key = bytes 12 to 27)' : '16-byte AES key';
 }
 
 /// One audio notification split into its sequence number and ciphertext.
@@ -206,8 +218,8 @@ Uint8List? beeCounterBlock(List<int> nonce, int sequence) {
 }
 
 /// AES-128-CTR packet decryptor. The counter increments as a 128-bit
-/// big-endian number across 16-byte blocks within a packet, the same as
-/// CommonCrypto's kCCModeOptionCTR_BE that Myna uses.
+/// big-endian number across 16-byte blocks within a packet (standard CTR, as in
+/// NIST SP 800-38A).
 class BeeAudioDecryptor {
   static const _aes = DartAesCtr.with128bits(macAlgorithm: MacAlgorithm.empty);
 
@@ -239,37 +251,56 @@ class BeeAudioDecryptor {
   }
 }
 
-/// Reassembles the decrypted ADTS byte stream. Mirrors Myna's BeeADTSAssembler
-/// (which mirrors Bee's own AudioMessageDecoder): find the 0xFFF sync, trust the
-/// 13-bit frame length, wait when a frame is short or incomplete, drop the first
-/// [warmup] frames while the encoder warms up. Unlike Myna, frames are returned
-/// whole with their ADTS header, because Omi's AAC path takes ADTS frames.
+/// Reassembles the decrypted ADTS byte stream: find the ADTS sync, trust the
+/// 13-bit frame length, wait when a frame is incomplete. Every whole frame is
+/// returned, from the first one of the session, with its ADTS header, one frame
+/// per item, because the backend's AAC decoder (backend/utils/aac.py) takes one
+/// ADTS frame per packet.
+///
+/// A candidate header is checked before it is trusted (layer bits, sampling
+/// index, a length that fits a real frame, and the next frame's sync when those
+/// bytes are already here). A header that fails is a false sync inside audio
+/// data: the parser moves on by one byte instead of waiting on it, so a bad
+/// header costs at most one frame rather than stalling the stream.
 class BeeAdtsAssembler {
-  static const int defaultWarmup = 3;
   static const int maxBuffered = 16384;
 
-  final List<int> _buffer = [];
-  int _warmup;
+  /// Largest frame accepted. ADTS caps a raw AAC block at 6144 bits per channel,
+  /// so 2 channels plus a 9-byte header fit in 1545 bytes; 2048 leaves room.
+  static const int maxFrameLength = 2048;
 
-  BeeAdtsAssembler({int warmup = defaultWarmup}) : _warmup = warmup;
+  final List<int> _buffer = [];
+  int _framesFound = 0;
+
+  /// Whole, valid frames found since the last [reset].
+  int get framesFound => _framesFound;
+
+  static bool _isSync(List<int> b, int i) => b[i] == 0xFF && (b[i + 1] & 0xF6) == 0xF0;
 
   List<List<int>> append(List<int> data) {
     _buffer.addAll(data);
     final frames = <List<int>>[];
     var i = 0;
     while (i + 7 <= _buffer.length) {
-      if (_buffer[i] != 0xFF || (_buffer[i + 1] & 0xF0) != 0xF0) {
+      // 12-bit sync, then layer bits 00 (MPEG ID bit may be either value).
+      if (!_isSync(_buffer, i)) {
         i++;
         continue;
       }
+      final samplingIndex = (_buffer[i + 2] >> 2) & 0x0F;
+      final headerLength = (_buffer[i + 1] & 0x01) == 1 ? 7 : 9;
       final length = ((_buffer[i + 3] & 0x03) << 11) | (_buffer[i + 4] << 3) | (_buffer[i + 5] >> 5);
-      if (length <= 7) break;
-      if (i + length > _buffer.length) break;
-      if (_warmup > 0) {
-        _warmup--;
-      } else {
-        frames.add(_buffer.sublist(i, i + length));
+      if (samplingIndex > 12 || length <= headerLength || length > maxFrameLength) {
+        i++; // false sync: skip it instead of waiting on a frame that will never be valid
+        continue;
       }
+      if (i + length > _buffer.length) break; // genuine header, frame still arriving
+      if (i + length + 2 <= _buffer.length && !_isSync(_buffer, i + length)) {
+        i++; // the frame doesn't end at another header, so this one was false
+        continue;
+      }
+      _framesFound++;
+      frames.add(_buffer.sublist(i, i + length));
       i += length;
     }
     if (i > 0) _buffer.removeRange(0, i);
@@ -277,16 +308,11 @@ class BeeAdtsAssembler {
     return frames;
   }
 
-  void reset({int warmup = defaultWarmup}) {
+  void reset() {
     _buffer.clear();
-    _warmup = warmup;
+    _framesFound = 0;
   }
 }
-
-/// Whether plaintext starts with an ADTS sync word. Myna logs this for the first
-/// decrypted packet: anything else means the key (or framing) is wrong.
-bool beeLooksLikeAdts(List<int> plaintext) =>
-    plaintext.length >= 2 && plaintext[0] == 0xFF && (plaintext[1] & 0xF0) == 0xF0;
 
 /// Firmware 0.6.1 and later encrypts audio (Omi's existing threshold).
 /// Returns null when the version string can't be read.

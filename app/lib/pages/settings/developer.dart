@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:file_picker/file_picker.dart';
@@ -8,7 +9,6 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/myna/myna_features.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/settings/developer_firmware_flash_page.dart';
 import 'package:omi/pages/settings/developer_mcp_section.dart';
@@ -68,7 +68,7 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
     return const Rect.fromLTWH(0, 0, 100, 100);
   }
 
-  /// Asks before throwing away unsaved webhook edits. Resolves whether the page may close.
+  /// Asks before throwing away unsaved webhook or backend URL edits. Resolves whether the page may close.
   Future<bool> _confirmDiscard(DeveloperModeProvider provider) async {
     final l10n = context.l10n;
     final discard = await showOmiConfirm(
@@ -105,8 +105,15 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
       ),
     );
     if (selected == null || !mounted) return;
+    // A caption arrives as its own tiny text file in support mail, so the log name is the subject.
+    final copy = await DebugLogManager.shareableCopy(selected);
+    if (!mounted) return;
     final result = await SharePlus.instance.share(
-      ShareParams(files: [XFile(selected.path)], text: l10n.omiDebugLog, sharePositionOrigin: _shareOrigin()),
+      ShareParams(
+        files: [XFile(copy.path, mimeType: 'text/plain')],
+        subject: l10n.omiDebugLog,
+        sharePositionOrigin: _shareOrigin(),
+      ),
     );
     if (result.status == ShareResultStatus.success) Logger.debug('Log shared');
   }
@@ -203,6 +210,22 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
               ],
             ),
           ),
+      ],
+    );
+  }
+
+  Widget _buildCustomBackendUrl(DeveloperModeProvider provider) {
+    return OmiSettingsGroup(
+      header: context.l10n.customBackendUrlTitle,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(OmiSpacing.md),
+          child: _DeveloperTextField(
+            controller: provider.customBackendUrl,
+            label: context.l10n.backendUrlLabel,
+            hint: 'https://omi.example.com/',
+          ),
+        ),
       ],
     );
   }
@@ -363,22 +386,6 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
               body: ListView(
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.xxl),
                 children: [
-                  if (MynaFeatures.developerApi) ...[
-                  // Agent setup leads: most people open this page to connect Claude, ChatGPT or
-                  // Codex, and the web developer home is where prompts and keys live.
-                  OmiSettingsGroup(
-                    children: [
-                      OmiSettingsRow(
-                        key: const ValueKey('developer_connect_agent'),
-                        leading: const FaIcon(FontAwesomeIcons.terminal),
-                        title: l10n.connectAnAgent,
-                        subtitle: l10n.connectAnAgentSubtitle,
-                        showChevron: true,
-                        onTap: () => openSettingsDestination(context, SettingsDestination.connectAgent),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: OmiSpacing.xxl),
                   OmiSettingsGroup(
                     header: l10n.appCreators,
                     children: [
@@ -390,17 +397,15 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
                     ],
                   ),
                   const SizedBox(height: OmiSpacing.xxl),
-                  ],
                   _buildDebugLogs(),
                   const SizedBox(height: OmiSpacing.xxl),
-                  if (MynaFeatures.developerApi) ...[
-                    const DeveloperApiKeysSection(),
-                    const SizedBox(height: OmiSpacing.xxl),
-                    const DeveloperMcpSection(),
-                    const SizedBox(height: OmiSpacing.xxl),
-                    _buildWebhooks(provider),
-                    const SizedBox(height: OmiSpacing.xxl),
-                  ],
+                  const DeveloperApiKeysSection(),
+                  const SizedBox(height: OmiSpacing.xxl),
+                  const DeveloperMcpSection(),
+                  const SizedBox(height: OmiSpacing.xxl),
+                  if (!kReleaseMode) ...[_buildCustomBackendUrl(provider), const SizedBox(height: OmiSpacing.xxl)],
+                  _buildWebhooks(provider),
+                  const SizedBox(height: OmiSpacing.xxl),
                   _buildExperimental(provider),
                   _buildFirmware(),
                 ],

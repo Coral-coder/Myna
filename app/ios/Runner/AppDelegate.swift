@@ -1,6 +1,5 @@
 import UIKit
 import Flutter
-import Security
 import UserNotifications
 import app_links
 import WatchConnectivity
@@ -9,8 +8,11 @@ import Speech
 import WidgetKit
 import BackgroundTasks
 import flutter_background_service_ios
+#if canImport(klaviyo_flutter_sdk)
+import klaviyo_flutter_sdk
+#endif
 import Darwin
-import Tailnet
+import os
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -114,6 +116,8 @@ final class QuickActionsIconPatcher: NSObject {
   private var appleHealthChannel: FlutterMethodChannel?
   private let appleRemindersService = AppleRemindersService()
   private let appleHealthService = AppleHealthService()
+  private var deviceCalendarChannel: FlutterMethodChannel?
+  private let deviceCalendarService = DeviceCalendarService()
   private var deviceToolsChannel: FlutterMethodChannel?
   private var chatVideoSampler: ChatVideoSampler?
   private var livePreviewPlugin: LivePreviewPlugin?
@@ -202,6 +206,9 @@ final class QuickActionsIconPatcher: NSObject {
       self.runPeriodicSync(task)
     }
     OnDeviceOverflowPlugin.registerBackgroundTask()
+    // MetricKit summaries stay in a bounded in-memory queue until Dart drains
+    // them behind consent, identity and the power-telemetry kill switch.
+    if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.register() }
     // The plugin registers in its own didFinishLaunching, which runs after launch under UIScene (iOS 18
     // raises). Register here first; its once-per-process guard makes the plugin's later calls no-ops.
     SwiftFlutterBackgroundServicePlugin.registerTaskIdentifier(
@@ -230,10 +237,23 @@ final class QuickActionsIconPatcher: NSObject {
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
+      do {
+        let files = FileManager.default
+        var dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: true).appendingPathComponent("pendant-journal", isDirectory: true)
+        try files.createDirectory(at: dir, withIntermediateDirectories: true,
+                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+        result(dir.path)
+      } catch {
+        result(FlutterError(code: "journal_directory", message: nil, details: nil))
+      }
+    }
     OmiPostHogSetup.register(messenger: messenger)
-    MynaBeeKeychain.register(messenger: messenger)
-    MynaServerPairing.register(messenger: messenger)
-    MynaTailnetBridge.shared.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {
@@ -264,6 +284,17 @@ final class QuickActionsIconPatcher: NSObject {
           }
         }
       }
+    // Points of Interest in Power Profiler traces (SCA-9445): locked uplink park transitions and blocker
+    // changes, which a Dart Timeline event never reaches. Rare events only; nothing per packet.
+    let powerLog = OSLog(subsystem: "com.omi.power", category: .pointsOfInterest)
+    FlutterMethodChannel(name: "com.omi/power_signpost", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "event", let args = call.arguments as? [String: Any], let name = args["name"] as? String else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let detail = args["detail"] as? String ?? ""
+      os_signpost(.event, log: powerLog, name: "omi", "%{public}@ %{public}@", name as NSString, detail as NSString)
+      result(nil)
+    }
     FlutterMethodChannel(name: "com.omi/device_health_policy", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "setPolicy", let args = call.arguments as? [String: Any], let epoch = args["epoch"] as? NSNumber else {
         result(FlutterMethodNotImplemented); return
@@ -286,7 +317,7 @@ final class QuickActionsIconPatcher: NSObject {
     if #available(iOS 16.1, *) {
       liveActivityManager = LiveActivityManager(messenger: messenger)
     }
-    #if MYNA_SIRI_ENABLED && compiler(>=6.4)
+    #if compiler(>=6.4)
     if #available(iOS 16.0, *),
        let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OmiShortcutsButton") {
       registrar.register(OmiShortcutsButtonFactory(), withId: "omi/shortcuts_button")
@@ -358,7 +389,13 @@ final class QuickActionsIconPatcher: NSObject {
           result(FlutterMethodNotImplemented)
           return
         }
-        result(["bundle_id": Bundle.main.bundleIdentifier ?? ""])
+        let info = Bundle.main.infoDictionary ?? [:]
+        result([
+          "bundle_id": Bundle.main.bundleIdentifier ?? "",
+          "firebase_messaging_auto_init": info["FirebaseMessagingAutoInitEnabled"] ?? NSNull(),
+          "firebase_crashlytics_collection": info["FirebaseCrashlyticsCollectionEnabled"] ?? NSNull(),
+          "firebase_data_collection": info["FirebaseDataCollectionDefaultEnabled"] ?? NSNull()
+        ])
       }
 
       
@@ -410,6 +447,23 @@ final class QuickActionsIconPatcher: NSObject {
           binaryMessenger: messenger
       )
       capturePolicyChannel?.setMethodCallHandler { call, result in
+          if call.method == "enterLockedPark" {
+              result(OmiBleManager.shared.enterLockedPark(call.arguments as? [String: Any] ?? [:]))
+              return
+          }
+          if call.method == "exitLockedPark" {
+              let files = OmiBatchAudioWriter.shared.exitLockedPark()
+              result(files.map { file in
+                  let receipt = file.appendingPathExtension("uploaded.json")
+                  return ["path": file.path, "receipt": (try? String(contentsOf: receipt, encoding: .utf8)) ?? ""]
+              })
+              return
+          }
+          if call.method == "claimLockedPark", let names = call.arguments as? [String] {
+              guard !OmiBatchAudioWriter.shared.lockedParkActive else { result(false); return }
+              OmiLockedParkUploader.shared.release(Set(names)) { result(true) }
+              return
+          }
           if call.method == "getRevision" {
               result(CaptureAdmissionPolicy.currentProcessRevision())
               return
@@ -496,6 +550,12 @@ final class QuickActionsIconPatcher: NSObject {
       self?.handleAppleHealthCall(call, result: result)
     }
 
+    // Read-only device calendars (EventKit) for meeting context
+    deviceCalendarChannel = FlutterMethodChannel(name: "com.omi/device_calendar", binaryMessenger: messenger)
+    deviceCalendarChannel?.setMethodCallHandler { [weak self] (call, result) in
+      self?.deviceCalendarService.handleMethodCall(call, result: result)
+    }
+
     // Create the on-device tool surface method channel
     deviceToolsChannel = FlutterMethodChannel(name: "com.omi.device_tools", binaryMessenger: messenger)
     deviceToolsChannel?.setMethodCallHandler { [weak self] (call, result) in
@@ -530,6 +590,26 @@ final class QuickActionsIconPatcher: NSObject {
             result(seconds * 1000 + micros / 1000)
             return
         }
+        if call.method == "takeMetricKitPayloads" {
+            if #available(iOS 13.0, *) {
+                result(OmiMetricKitSubscriber.shared.take())
+            } else {
+                result([[String: Any]]())
+            }
+            return
+        }
+        if call.method == "clearMetricKitPayloads" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
+            result(nil)
+            return
+        }
+        if call.method == "setMetricKitCollection" {
+            if #available(iOS 13.0, *) {
+                OmiMetricKitSubscriber.shared.setCollection((call.arguments as? Bool) == true)
+            }
+            result(nil)
+            return
+        }
         guard call.method == "read" else {
             result(FlutterMethodNotImplemented)
             return
@@ -561,6 +641,18 @@ final class QuickActionsIconPatcher: NSObject {
         result(snapshot)
     }
 
+    // Dart asks again when Firebase has no APNs token: under UIScene the launch-time
+    // delivery can precede Firebase setup or this engine's plugin, and is not repeated.
+    FlutterMethodChannel(name: "com.omi/push_registration", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "registerForRemoteNotifications" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+        result(nil)
+      }
+
     // TestFlight environment detection
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in
@@ -574,22 +666,33 @@ final class QuickActionsIconPatcher: NSObject {
 
     // Audio session configuration for Bluetooth microphone support
     let audioSessionChannel = FlutterMethodChannel(name: "com.omi.ios/audioSession", binaryMessenger: messenger)
+    // Voice notes switch the shared session to .playAndRecord + Bluetooth and put it
+    // back on release (left active, HFP keeps the app unsuspended). Calls and Ray-Ban
+    // capture share the session; OmiVoiceNoteAudioSession keeps a release off theirs.
+    let voiceNoteSession = OmiVoiceNoteAudioSession(
+        backend: OmiSharedAudioSessionBackend(),
+        isCallActive: { OmiCallAudioOwnership.isCallActive },
+        isGlassesCaptureRunning: { [weak self] in self?.rayBanMetaHostApi?.isAudioCaptureRunning == true }
+    )
+    OmiCallAudioOwnership.onCallEnded = {
+        let outcome = voiceNoteSession.callEnded()
+        if outcome == .released { NSLog("[AudioSession] released voice-note session deferred by a call") }
+    }
     audioSessionChannel.setMethodCallHandler { (call, result) in
-        if call.method == "configureForBluetooth" {
-            let audioSession = AVAudioSession.sharedInstance()
-            do {
-                try audioSession.setCategory(
-                    .playAndRecord,
-                    mode: .default,
-                    options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
-                )
-                try audioSession.setActive(true)
+        do {
+            switch call.method {
+            case "configureForBluetooth":
+                try voiceNoteSession.configure()
                 result(true)
-            } catch {
-                result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
+            case "deactivate":
+                // A deferred release is done as far as Dart is concerned: it runs when the call ends.
+                _ = try voiceNoteSession.release()
+                result(true)
+            default:
+                result(FlutterMethodNotImplemented)
             }
-        } else {
-            result(FlutterMethodNotImplemented)
+        } catch {
+            result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
         }
     }
 
@@ -602,28 +705,52 @@ final class QuickActionsIconPatcher: NSObject {
         result(FlutterMethodNotImplemented)
         return
       }
+      // Unchanged values must not launch a widget extension. Mute is painted
+      // only by the battery widget, so it reloads that kind alone.
       switch call.method {
       case "updateBatteryInfo":
-        defaults.map { try? SafeDefaults.store(.string(args["deviceName"] as? String ?? "Omi"), forKey: "widget_device_name", in: $0) }
-        defaults.map { try? SafeDefaults.store(.int(args["batteryLevel"] as? Int ?? -1), forKey: "widget_battery_level", in: $0) }
-        defaults.map { try? SafeDefaults.store(.string(args["deviceType"] as? String ?? "omi"), forKey: "widget_device_type", in: $0) }
-        defaults.map { try? SafeDefaults.store(.bool(args["isConnected"] as? Bool ?? false), forKey: "widget_is_connected", in: $0) }
+        let next = OmiWidgetReloadPolicy.batteryInfo(
+          deviceName: args["deviceName"] as? String,
+          batteryLevel: args["batteryLevel"] as? Int,
+          deviceType: args["deviceType"] as? String,
+          isConnected: args["isConnected"] as? Bool
+        )
+        if let defaults, !OmiWidgetReloadPolicy.shouldWrite(OmiWidgetReloadPolicy.storedBatteryInfo(defaults), next) {
+          result(nil)
+          return
+        }
+        defaults.map { try? SafeDefaults.store(.string(next.deviceName), forKey: "widget_device_name", in: $0) }
+        defaults.map { try? SafeDefaults.store(.int(next.batteryLevel), forKey: "widget_battery_level", in: $0) }
+        defaults.map { try? SafeDefaults.store(.string(next.deviceType), forKey: "widget_device_type", in: $0) }
+        defaults.map { try? SafeDefaults.store(.bool(next.isConnected), forKey: "widget_is_connected", in: $0) }
         defaults.map { try? SafeDefaults.store(.date(Date()), forKey: "widget_last_updated", in: $0) }
         // NOTE: isMuted is intentionally NOT written here — only updateMuteState controls it
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadTimelines(ofKind: "OmiBatteryWidget")
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateChargingState":
         let isCharging = (args["isCharging"] as? Bool) ?? (args["isCharging"] as? NSNumber)?.boolValue ?? false
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteFlag(
+          stored: OmiWidgetReloadPolicy.storedFlag(defaults, key: "widget_is_charging"), next: isCharging
+        ) {
+          result(nil)
+          return
+        }
         defaults.map { try? SafeDefaults.store(.bool(isCharging), forKey: "widget_is_charging", in: $0) }
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadTimelines(ofKind: "OmiBatteryWidget")
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateMuteState":
         let isMuted = (args["isMuted"] as? Bool) ?? (args["isMuted"] as? NSNumber)?.boolValue ?? false
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteFlag(
+          stored: OmiWidgetReloadPolicy.storedFlag(defaults, key: "widget_is_muted"), next: isMuted
+        ) {
+          result(nil)
+          return
+        }
         defaults.map { try? SafeDefaults.store(.bool(isMuted), forKey: "widget_is_muted", in: $0) }
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadAllTimelines()
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateWidgetData":
         // A JSON document for a Home Screen widget (Devices, Up next, Latest); a missing one clears it.
@@ -636,7 +763,12 @@ final class QuickActionsIconPatcher: NSObject {
           result(FlutterError(code: "UNKNOWN_WIDGET_KEY", message: "No widget reads this key", details: args["key"]))
           return
         }
-        if let json = args["json"] as? String {
+        let json = args["json"] as? String
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteDocument(stored: defaults.string(forKey: key), next: json) {
+          result(nil)
+          return
+        }
+        if let json {
           defaults.map { try? SafeDefaults.store(.string(json), forKey: key, in: $0) }
         } else {
           defaults?.removeObject(forKey: key)
@@ -702,6 +834,15 @@ final class QuickActionsIconPatcher: NSObject {
     // until the user foregrounds the app, and this is what they see then.
     sceneWindow?.rootViewController = notice
     sceneWindow?.makeKeyAndVisible()
+  }
+
+  override func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                            completionHandler: @escaping () -> Void) {
+    guard identifier == OmiLockedParkUploader.identifier else {
+      super.application(application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler)
+      return
+    }
+    OmiLockedParkUploader.shared.reconnect(completionHandler)
   }
 
   override func applicationDidEnterBackground(_ application: UIApplication) {
@@ -784,7 +925,29 @@ final class QuickActionsIconPatcher: NSObject {
           return
       }
 
+      #if canImport(klaviyo_flutter_sdk)
+      let apsPayload = userInfo["aps"] as? [String: Any]
+      if userInfo["_k"] != nil, apsPayload?["alert"] == nil {
+          KlaviyoFlutterSdkPlugin.shared.handleSilentPush(userInfo: userInfo)
+      }
+      #endif
+
       super.application(application, didReceiveRemoteNotification: userInfo, fetchCompletionHandler: completionHandler)
+  }
+
+  override func userNotificationCenter(
+      _ center: UNUserNotificationCenter,
+      didReceive response: UNNotificationResponse,
+      withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+      #if canImport(klaviyo_flutter_sdk)
+      if response.notification.request.content.userInfo["_k"] != nil {
+          KlaviyoFlutterSdkPlugin.shared.handleNotificationResponse(response)
+          completionHandler()
+          return
+      }
+      #endif
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
   private func handleAppleRemindersSync(
@@ -1581,462 +1744,27 @@ enum OmiBluetoothLaunchDiagnostics {
   }
 }
 
-/// Bee bracelet keys the Swift Myna app saved, read by the Flutter Bee key store
-/// (lib/services/devices/myna_keychain.dart).
-///
-/// Same items as Myna/Security/Keychain.swift: generic passwords, service
-/// "com.lightwave.myna", kSecUseDataProtectionKeychain, accounts "bee.key.<id>"
-/// and "bee.token.<id>", written AfterFirstUnlockThisDeviceOnly. The bundle id and
-/// team are Myna's, so the default access group is the same. Only bee.* accounts
-/// are served; Myna's other items stay private.
-enum MynaBeeKeychain {
-  static let service = "com.lightwave.myna"
+/// `AVAudioSession.sharedInstance()` as the voice-note channel's backend.
+final class OmiSharedAudioSessionBackend: OmiVoiceNoteSessionBackend {
+    typealias Snapshot = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
 
-  static func register(messenger: FlutterBinaryMessenger) {
-    FlutterMethodChannel(name: "com.lightwave.myna/bee_keychain", binaryMessenger: messenger)
-      .setMethodCallHandler { call, result in
-        let args = call.arguments as? [String: Any]
-        let account = args?["account"] as? String
-        switch call.method {
-        case "read":
-          guard let account, isBeeAccount(account) else {
-            result(FlutterError(code: "BAD_ACCOUNT", message: "Only Bee key items can be read.", details: nil))
-            return
-          }
-          result(data(for: account).map { FlutterStandardTypedData(bytes: $0) })
-        case "write":
-          guard let account, isBeeAccount(account), let bytes = args?["bytes"] as? FlutterStandardTypedData else {
-            result(FlutterError(code: "BAD_ACCOUNT", message: "Only Bee key items can be written.", details: nil))
-            return
-          }
-          let status = set(bytes.data, for: account)
-          if status == errSecSuccess {
-            result(nil)
-          } else {
-            result(FlutterError(code: "KEYCHAIN", message: "Keychain status \(status)", details: nil))
-          }
-        case "delete":
-          guard let account, isBeeAccount(account) else {
-            result(FlutterError(code: "BAD_ACCOUNT", message: "Only Bee key items can be deleted.", details: nil))
-            return
-          }
-          SecItemDelete(baseQuery(account) as CFDictionary)
-          result(nil)
-        case "listBeeAccounts":
-          result(beeAccounts())
-        case "legacyBeePeripheral":
-          // The bracelet the Swift Myna app paired: CoreBluetooth's identifier,
-          // which stays valid for this app because the bundle id is the same.
-          let saved = UserDefaults.standard.string(forKey: "myna.bee.peripheralID")
-          result(saved.flatMap { UUID(uuidString: $0)?.uuidString })
-        default:
-          result(FlutterMethodNotImplemented)
-        }
-      }
-  }
+    private var session: AVAudioSession { AVAudioSession.sharedInstance() }
 
-  private static func isBeeAccount(_ account: String) -> Bool {
-    account.hasPrefix("bee.key.") || account.hasPrefix("bee.token.")
-  }
+    func snapshot() -> Snapshot { (session.category, session.mode, session.categoryOptions) }
 
-  private static func baseQuery(_ account: String) -> [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      kSecUseDataProtectionKeychain as String: true,
-    ]
-  }
+    var isPlayAndRecord: Bool { session.category == .playAndRecord }
 
-  static func data(for account: String) -> Data? {
-    var query = baseQuery(account)
-    query[kSecReturnData as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var item: AnyObject?
-    guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
-    return item as? Data
-  }
-
-  static func set(_ data: Data, for account: String) -> OSStatus {
-    let attributes: [String: Any] = [
-      kSecValueData as String: data,
-      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-    ]
-    let status = SecItemUpdate(baseQuery(account) as CFDictionary, attributes as CFDictionary)
-    guard status == errSecItemNotFound else { return status }
-    var query = baseQuery(account)
-    query.merge(attributes) { _, new in new }
-    return SecItemAdd(query as CFDictionary, nil)
-  }
-
-  static func beeAccounts() -> [String] {
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecUseDataProtectionKeychain as String: true,
-      kSecReturnAttributes as String: true,
-      kSecMatchLimit as String: kSecMatchLimitAll,
-    ]
-    var items: AnyObject?
-    guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
-          let rows = items as? [[String: Any]] else { return [] }
-    return rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter(isBeeAccount)
-  }
-}
-
-
-/// The Myna Server pairing, kept exactly where the Swift Myna app keeps it
-/// (Myna/Engine/HomeServer.swift), so a phone that was already paired stays
-/// paired: the addresses in UserDefaults under "myna.server.url" (one per
-/// line) and the token in the Keychain, service "com.lightwave.myna.server",
-/// account "token".
-enum MynaServerPairing {
-  static let urlKey = "myna.server.url"
-  static let keychainService = "com.lightwave.myna.server"
-  static let account = "token"
-
-  static func register(messenger: FlutterBinaryMessenger) {
-    FlutterMethodChannel(name: "com.lightwave.myna/server_pairing", binaryMessenger: messenger)
-      .setMethodCallHandler { call, result in
-        switch call.method {
-        case "read":
-          let urls = (UserDefaults.standard.string(forKey: urlKey) ?? "")
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty }
-          let token = readToken()
-          if urls.isEmpty || token.isEmpty {
-            result(nil)
-          } else {
-            result(["urls": urls, "token": token])
-          }
-        case "write":
-          let args = call.arguments as? [String: Any]
-          guard let urls = args?["urls"] as? [String], !urls.isEmpty,
-                let token = args?["token"] as? String, token.count >= 16 else {
-            result(FlutterError(code: "BAD_PAIRING", message: "A pairing needs addresses and a token.", details: nil))
-            return
-          }
-          UserDefaults.standard.set(urls.joined(separator: "\n"), forKey: urlKey)
-          let status = writeToken(token)
-          if status == errSecSuccess {
-            result(nil)
-          } else {
-            result(FlutterError(code: "KEYCHAIN", message: "Keychain status \(status)", details: nil))
-          }
-        case "clear":
-          UserDefaults.standard.removeObject(forKey: urlKey)
-          _ = writeToken("")
-          result(nil)
-        default:
-          result(FlutterMethodNotImplemented)
-        }
-      }
-  }
-
-  private static var baseQuery: [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: keychainService,
-      kSecAttrAccount as String: account,
-    ]
-  }
-
-  /// The same query HomeServer.readToken uses.
-  static func readToken() -> String {
-    var query = baseQuery
-    query[kSecReturnData as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var item: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-          let data = item as? Data, let value = String(data: data, encoding: .utf8) else { return "" }
-    return value
-  }
-
-  /// The same write HomeServer.writeToken does: delete, then add.
-  @discardableResult
-  static func writeToken(_ value: String) -> OSStatus {
-    SecItemDelete(baseQuery as CFDictionary)
-    guard !value.isEmpty else { return errSecSuccess }
-    var add = baseQuery
-    add[kSecValueData as String] = Data(value.utf8)
-    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-    return SecItemAdd(add as CFDictionary, nil)
-  }
-}
-
-
-/// Tailscale inside Myna, as the Swift Myna app had it (Myna/Engine/Tailnet.swift):
-/// this iPhone's own node on the private network, kept in the same folder
-/// (Application Support/tailscale) under the same name ("myna-iphone"), so the
-/// sign-in the old app made carries over and nothing has to be signed in again.
-///
-/// Flutter can't reach a 100.x address by itself, so each private-network
-/// address gets a forwarder on 127.0.0.1: every connection to it is carried to
-/// the home server by a connection Tailscale makes. That works for plain HTTP
-/// and for the /v4/listen websocket alike.
-final class MynaTailnetBridge: @unchecked Sendable {
-  static let shared = MynaTailnetBridge()
-  static let hostName = "myna-iphone"
-
-  private let lock = NSLock()
-  private var node: TailnetNode?
-  private var starting = false
-  private var failure: String?
-  private var forwarders: [String: TailnetForwarder] = [:]
-
-  static var stateDirectory: String {
-    let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("tailscale", isDirectory: true)
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    return folder.path
-  }
-
-  /// Tailscale's own work (starting the node, reading its state) runs here,
-  /// one call at a time, never on the shared system queues that Flutter's
-  /// plugins answer from: a slow Tailscale must not stall anything else.
-  private static let work = DispatchQueue(label: "com.lightwave.myna.tailnet", qos: .userInitiated)
-
-  func register(messenger: FlutterBinaryMessenger) {
-    FlutterMethodChannel(name: "com.lightwave.myna/tailnet", binaryMessenger: messenger)
-      .setMethodCallHandler { [weak self] call, result in
-        guard let self else { return result(nil) }
-        switch call.method {
-        case "start":
-          let args = call.arguments as? [String: Any]
-          let targets = (args?["targets"] as? [String]) ?? []
-          Self.work.async {
-            let reply = self.start(targets: targets)
-            DispatchQueue.main.async { result(reply) }
-          }
-        case "status":
-          Self.work.async {
-            let reply = self.statusReply()
-            DispatchQueue.main.async { result(reply) }
-          }
-        default:
-          result(FlutterMethodNotImplemented)
-        }
-      }
-  }
-
-  /// Starts the node if needed and makes sure every target ("host:port") has a
-  /// live forwarder. Returns the state and the local port for each target.
-  private func start(targets: [String]) -> [String: Any] {
-    startNodeIfNeeded()
-    lock.lock()
-    for target in targets {
-      if let existing = forwarders[target], existing.isAlive { continue }
-      forwarders[target]?.stop()
-      let parts = target.split(separator: ":")
-      guard parts.count == 2, let port = Int(parts[1]) else { continue }
-      forwarders[target] = TailnetForwarder(host: String(parts[0]), port: port, dial: { [weak self] host, port in
-        guard let node = self?.currentNode() else { throw TailnetNotRunning() }
-        // Until Tailscale is connected a dial waits with no end, so refuse
-        // right away: the request fails at once and is tried again later.
-        guard (try? node.status())?.state == "Running" else { throw TailnetNotRunning() }
-        return try node.dial(host: host, port: port)
-      })
+    func configureForBluetooth() throws {
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+        )
+        try session.setActive(true)
     }
-    lock.unlock()
-    return statusReply()
-  }
 
-  private func currentNode() -> TailnetNode? {
-    lock.lock(); defer { lock.unlock() }
-    return node
-  }
-
-  private func startNodeIfNeeded() {
-    lock.lock()
-    if node != nil || starting { lock.unlock(); return }
-    starting = true
-    lock.unlock()
-    let made = Result { try TailnetNode(directory: Self.stateDirectory, hostName: Self.hostName) }
-    lock.lock()
-    starting = false
-    switch made {
-    case .success(let value): node = value; failure = nil
-    case .failure(let error): failure = error.localizedDescription
+    func deactivate(restoring snapshot: Snapshot) throws {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+        try session.setCategory(snapshot.0, mode: snapshot.1, options: snapshot.2)
     }
-    lock.unlock()
-  }
-
-  private func statusReply() -> [String: Any] {
-    lock.lock()
-    let node = self.node
-    var routes: [String: Int] = [:]
-    for (target, forwarder) in forwarders where forwarder.isAlive { routes[target] = forwarder.localPort }
-    let failure = self.failure
-    let starting = self.starting
-    lock.unlock()
-    var reply: [String: Any] = ["routes": routes]
-    guard let node else {
-      reply["state"] = failure != nil ? "failed" : (starting ? "starting" : "off")
-      if let failure { reply["error"] = failure }
-      return reply
-    }
-    if let status = try? node.status() {
-      switch status.state {
-      case "Running": reply["state"] = "connected"; reply["address"] = status.address
-      case "NeedsLogin", "NeedsMachineAuth":
-        reply["state"] = status.signInURL.isEmpty ? "starting" : "needsSignIn"
-        if !status.signInURL.isEmpty { reply["signInUrl"] = status.signInURL }
-      default: reply["state"] = "starting"
-      }
-    } else {
-      reply["state"] = "starting"
-    }
-    return reply
-  }
-}
-
-struct TailnetNotRunning: Error {}
-
-/// Listens on 127.0.0.1 and carries each connection to host:port over Tailscale.
-final class TailnetForwarder: @unchecked Sendable {
-  let host: String
-  let port: Int
-  private(set) var localPort: Int = 0
-  private let listener: Int32
-  private let dial: (String, Int) throws -> Int32
-  private let stateLock = NSLock()
-  private var alive = true
-
-  var isAlive: Bool { stateLock.lock(); defer { stateLock.unlock() }; return alive }
-
-  init(host: String, port: Int, dial: @escaping (String, Int) throws -> Int32) {
-    self.host = host
-    self.port = port
-    self.dial = dial
-    listener = socket(AF_INET, SOCK_STREAM, 0)
-    guard listener >= 0 else { alive = false; return }
-    var yes: Int32 = 1
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
-    setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-    var address = sockaddr_in()
-    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_port = 0
-    address.sin_addr.s_addr = inet_addr("127.0.0.1")
-    let bound = withUnsafePointer(to: &address) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-    }
-    guard bound == 0, listen(listener, 16) == 0 else { Darwin.close(listener); alive = false; return }
-    var actual = sockaddr_in()
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    _ = withUnsafeMutablePointer(to: &actual) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
-    }
-    localPort = Int(UInt16(bigEndian: actual.sin_port))
-    let thread = Thread { [weak self] in self?.acceptLoop() }
-    thread.name = "myna.tailnet.forwarder"
-    thread.start()
-  }
-
-  func stop() {
-    stateLock.lock()
-    let wasAlive = alive
-    alive = false
-    stateLock.unlock()
-    if wasAlive { Darwin.close(listener) }
-  }
-
-  private func acceptLoop() {
-    while isAlive {
-      let client = accept(listener, nil, nil)
-      if client < 0 {
-        if errno == EINTR { continue }
-        stop()
-        return
-      }
-      var yes: Int32 = 1
-      setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-      let host = self.host, port = self.port, dial = self.dial
-      // Each connection gets its own thread for its whole life (it blocks in
-      // the dial, then waits on its two pumps). On the shared system queue a
-      // few stuck connections could use up the threads every plugin answers
-      // from, and the app would stop starting.
-      let connection = Thread {
-        guard let remote = TailnetForwarder.dial(host: host, port: port, within: TailnetForwarder.dialLimit, using: dial)
-        else { Darwin.close(client); return }
-        var on: Int32 = 1
-        setsockopt(remote, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        let done = DispatchGroup()
-        for (from, to) in [(client, remote), (remote, client)] {
-          done.enter()
-          let pump = Thread {
-            TailnetForwarder.pump(from: from, to: to)
-            done.leave()
-          }
-          pump.start()
-        }
-        done.wait()
-        Darwin.close(client)
-        Darwin.close(remote)
-      }
-      connection.name = "myna.tailnet.connection"
-      connection.start()
-    }
-  }
-
-  /// How long a connection waits for Tailscale to reach the server.
-  static let dialLimit: TimeInterval = 8
-
-  /// Runs [dial] on a thread of its own and waits at most [within] seconds.
-  /// Returns nil when it fails or takes too long. A late answer is closed.
-  static func dial(host: String, port: Int, within: TimeInterval,
-                   using dial: @escaping (String, Int) throws -> Int32) -> Int32? {
-    final class Outcome: @unchecked Sendable {
-      let lock = NSLock()
-      var fd: Int32 = -1
-      var abandoned = false
-    }
-    let outcome = Outcome()
-    let finished = DispatchSemaphore(value: 0)
-    let worker = Thread {
-      let fd = (try? dial(host, port)) ?? -1
-      outcome.lock.lock()
-      if outcome.abandoned {
-        outcome.lock.unlock()
-        if fd >= 0 { Darwin.close(fd) }
-        return
-      }
-      outcome.fd = fd
-      outcome.lock.unlock()
-      finished.signal()
-    }
-    worker.name = "myna.tailnet.dial"
-    worker.start()
-    let inTime = finished.wait(timeout: .now() + within) == .success
-    outcome.lock.lock()
-    defer { outcome.lock.unlock() }
-    if !inTime {
-      outcome.abandoned = true
-      // The dial may have finished between the timeout and the lock.
-      if outcome.fd >= 0 { Darwin.close(outcome.fd); outcome.fd = -1 }
-      return nil
-    }
-    return outcome.fd >= 0 ? outcome.fd : nil
-  }
-
-  /// Copies bytes until either side closes, then shuts the other side down so
-  /// the opposite pump ends too.
-  private static func pump(from: Int32, to: Int32) {
-    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-    outer: while true {
-      let count = Darwin.read(from, &buffer, buffer.count)
-      if count > 0 {
-        var sent = 0
-        while sent < count {
-          let wrote = buffer.withUnsafeBytes { Darwin.write(to, $0.baseAddress! + sent, count - sent) }
-          if wrote > 0 { sent += wrote } else if wrote < 0 && errno == EINTR { continue } else { break outer }
-        }
-      } else if count < 0 && errno == EINTR {
-        continue
-      } else {
-        break
-      }
-    }
-    shutdown(to, SHUT_WR)
-    shutdown(from, SHUT_RD)
-  }
 }

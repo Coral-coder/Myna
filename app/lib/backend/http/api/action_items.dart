@@ -194,18 +194,23 @@ ApiResult<ActionItemsResponse> decodeActionItemsEnvelope(String body, {void Func
 /// Typed action-items list. Legacy [getActionItems]/[tryGetActionItems] stay for
 /// unmigrated callers; a 503 is distinct here instead of an empty task list.
 class ActionItemsApi {
-  /// With no [baseUrl], every call reads the current Myna Server address, so
-  /// a change of address (LAN to Tailscale) reaches calls already in flight.
-  ActionItemsApi({String? baseUrl, ApiSend? send})
-      : _fixedBaseUrl = baseUrl,
+  ActionItemsApi({required String baseUrl, ApiSend? send})
+      : _baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/',
         _send = send;
 
-  final String? _fixedBaseUrl;
-  String get _baseUrl {
-    final url = _fixedBaseUrl ?? Env.apiBaseUrl ?? 'http://127.0.0.1:8000/';
-    return url.endsWith('/') ? url : '$url/';
-  }
+  final String _baseUrl;
   final ApiSend? _send;
+
+  Future<ApiResult<ActionItemWithMetadata>> moveProject(String id, String? workstreamId, bool Function() current) =>
+      executeApi<ActionItemWithMetadata>(
+        request: ApiRequest(
+            url: '${_baseUrl}v1/action-items/${Uri.encodeComponent(id)}',
+            method: 'PATCH',
+            body: jsonEncode({'workstream_id': workstreamId})),
+        send: _send,
+        canSend: current,
+        decode: (body) => wire.GeneratedActionItemResponse.fromJson(jsonDecode(body) as Map<String, dynamic>),
+      );
 
   /// Resolve a task independently of the visible, filtered task page.
   Future<ApiResult<ActionItemWithMetadata>> getById(String id) => executeApi<ActionItemWithMetadata>(
@@ -267,8 +272,13 @@ Future<ActionItemWithMetadata?> createActionItem({
   String? conversationId,
   bool completed = false,
   String? idempotencyKey,
+  String? workstreamId,
 }) async {
-  var requestBody = {'description': description, 'completed': completed};
+  var requestBody = {
+    'description': description,
+    'completed': completed,
+    if (workstreamId != null) 'workstream_id': workstreamId
+  };
 
   if (dueAt != null) {
     requestBody['due_at'] = dueAt.toUtc().toIso8601String();

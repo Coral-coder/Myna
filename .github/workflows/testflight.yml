@@ -87,9 +87,12 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          # No baked-in server: Myna uses the address its Myna Server pairing gives.
-          printf 'API_BASE_URL=\n' > .dev.env
-          printf 'API_BASE_URL=\n' > .env
+          # Omi's app from the PR branch on her fork, on Omi's own servers and Firebase:
+          # the committed client config Omi's release builds use, and Omi's web sign-in.
+          bash scripts/install_release_firebase_config.sh
+          printf 'API_BASE_URL=https://api.omi.me/\nUSE_WEB_AUTH=true\nUSE_AUTH_CUSTOM_TOKEN=true\n' > .env
+          cp .env .dev.env
+          cp ios/Config/Prod/GoogleService-Info.plist ios/Runner/GoogleService-Info.plist
           dart run build_runner build --delete-conflicting-outputs
           # Compiles Dart and writes the version into the Xcode project; the
           # archive below signs it. 1.0 keeps the old Myna's version train.

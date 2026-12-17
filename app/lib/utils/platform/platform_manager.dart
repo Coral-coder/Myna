@@ -1,3 +1,4 @@
+import 'package:omi/env/physical_qualification.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -8,9 +9,10 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/notifications/klaviyo_push_service.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
-import 'package:omi/utils/debugging/crash_reporter.dart';
+import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
 /// Centralized platform manager for all platform-specific services
@@ -30,12 +32,13 @@ class PlatformManager {
 
   AnalyticsManager get analytics => AnalyticsManager();
   IntercomManager get intercom => IntercomManager.instance;
-  CrashReporter get crashReporter => CrashReporter.instance;
+  CrashlyticsManager get crashReporter => CrashlyticsManager.instance;
 
   static Future<void> initializeServices() async {
     _instance._packageInfo = await PackageInfo.fromPlatform();
     _instance._deviceIdHash = await _instance._getDeviceIdHash();
     unawaited(AnalyticsManager.init());
+    unawaited(KlaviyoPushService.instance.initialize());
     await IntercomManager.instance.initIntercom();
   }
 
@@ -95,5 +98,5 @@ class PlatformManager {
 
   bool get isAnalyticsSupported => PlatformService.isAnalyticsSupported;
   bool get isDebuggingSupported => PlatformService.isCrashlyticsSupported;
-  bool get isFCMSupported => false; // Myna: no Firebase Cloud Messaging.
+  bool get isFCMSupported => !PhysicalQualification.enabled && (Platform.isAndroid || Platform.isIOS);
 }

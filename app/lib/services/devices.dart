@@ -9,6 +9,7 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/discovery/apple_watch_discoverer.dart';
@@ -107,9 +108,25 @@ class DeviceService {
     SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
   }
 
-  Future<void> reconnectSavedDevice(String trigger) async {
+  /// Clears a persisted manual-disconnect suppression even while the kill switch
+  /// is active so a user-initiated reconnect during a kill window does not leave
+  /// the device suppressed once the flag turns off.
+  void _clearManualDisconnect(String id) {
+    final ids = SharedPreferencesUtil().getStringList('manualBleDisconnects').toSet();
+    if (ids.remove(id)) {
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
+    }
+  }
+
+  Future<void> reconnectSavedDevice(String trigger, {bool userInitiated = false}) async {
+    if (userInitiated) {
+      final id = savedReconnect.target();
+      if (id != null && !_staleBondRecoveryRequired && !reconnectPaused) {
+        _clearManualDisconnect(id);
+      }
+    }
     savedReconnect.start();
-    await savedReconnect.ensure(trigger);
+    await savedReconnect.ensure(trigger, userInitiated: userInitiated);
   }
 
   final DeviceConnectionBuilder _connectionBuilder;
@@ -135,9 +152,6 @@ class DeviceService {
   DeviceConnection? connectionFor(String deviceId) => _connections[deviceId];
   List<DeviceConnection> get connections => List.unmodifiable(_connections.values);
   List<BtDevice> get devices => _devices;
-
-  /// Ids the last scan saw: the devices in range now, not every stored one.
-  Set<String> get scannedIds => Set.unmodifiable(_scannedIds);
 
   DeviceServiceStatus get status => _status;
 
@@ -542,19 +556,30 @@ class DeviceService {
     _devices.add(device);
   }
 
-  Future<void> forgetDevice(String deviceId) async {
+  Future<void> forgetDevice(
+    String deviceId, {
+    bool removeAccessory = true,
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    if (cancelled()) return;
     Logger.debug("DeviceService: Forgetting device $deviceId");
     _setManualDisconnect(deviceId, true);
     await _configureSavedReconnect(deviceId, false);
+    if (cancelled()) return;
     clearStaleBondRecoveryRequirement();
     if (_connections.containsKey(deviceId)) {
       await _teardownConnection(deviceId);
     } else {
       await BleHostApi().unmanageDevice(deviceId);
     }
+    if (cancelled()) return;
 
     _devices.removeWhere((d) => d.id == deviceId);
     _scannedIds.remove(deviceId);
+    // A Bee bracelet's audio key and setup status belong to this pairing.
+    await BeeDeviceConnection.forget(deviceId);
+    if (!removeAccessory) return;
     // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
     // be set up again through the picker. Nothing to remove elsewhere.
     try {

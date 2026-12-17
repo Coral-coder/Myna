@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:firebase_auth/firebase_auth.dart';
+
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/ui/ui.dart';
@@ -15,12 +17,14 @@ class ChangeNameWidget extends StatefulWidget {
 
 class _ChangeNameWidgetState extends State<ChangeNameWidget> {
   late TextEditingController nameController;
+  User? user;
   bool isSaving = false;
 
   @override
   void initState() {
+    user = AuthService.instance.getFirebaseUser();
     nameController = TextEditingController(
-      text: SharedPreferencesUtil().givenName,
+      text: SharedPreferencesUtil().givenName.isNotEmpty ? SharedPreferencesUtil().givenName : user?.displayName ?? '',
     );
     nameController.addListener(_onNameChanged);
     super.initState();

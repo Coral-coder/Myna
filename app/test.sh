@@ -5,6 +5,7 @@ set -euo pipefail
 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/mobile_build_wrapper_test.sh"
 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/build_provenance_dart_defines_test.sh"
 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/check_hermetic_test_env_test.sh"
+"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/install_release_firebase_config_test.sh"
 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test/shell/l10n_tool_test.sh"
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -20,6 +21,8 @@ bash "$ROOT_DIR/scripts/check_hermetic_test_env.sh" --app-dir "$ROOT_DIR"
 
 missing_files=()
 required_files=(
+  "lib/firebase_options_dev.dart"
+  "lib/firebase_options_prod.dart"
   "lib/env/dev_env.g.dart"
   "lib/env/prod_env.g.dart"
 )
@@ -35,8 +38,18 @@ if [[ ${#missing_files[@]} -gt 0 ]]; then
   echo "Running setup prerequisites..."
 
   mkdir -p android/app/src/dev/ ios/Config/Dev/ ios/Runner/ macos/ macos/Config/Dev
+  cp lib/firebase_options_local.dart lib/firebase_options_dev.dart
+  cp setup/prebuilt/google-services-local.json android/app/src/dev/google-services.json
+  cp setup/prebuilt/GoogleService-Info-Local.plist ios/Config/Dev/GoogleService-Info.plist
+  cp setup/prebuilt/GoogleService-Info-Local.plist ios/Runner/GoogleService-Info.plist
+  cp setup/prebuilt/GoogleService-Info-Local.plist macos/GoogleService-Info.plist
+  cp setup/prebuilt/GoogleService-Info-Local.plist macos/Config/Dev/GoogleService-Info.plist
 
   mkdir -p android/app/src/prod/ ios/Config/Prod/ macos/Config/Prod
+  cp lib/firebase_options_local.dart lib/firebase_options_prod.dart
+  cp setup/prebuilt/google-services-local.json android/app/src/prod/google-services.json
+  cp setup/prebuilt/GoogleService-Info-Local.plist ios/Config/Prod/GoogleService-Info.plist
+  cp setup/prebuilt/GoogleService-Info-Local.plist macos/Config/Prod/GoogleService-Info.plist
 
   if [[ -n "${OMI_APP_TEST_API_BASE_URL:-}" ]]; then
     echo "API_BASE_URL=${OMI_APP_TEST_API_BASE_URL}" > .dev.env
@@ -57,6 +70,7 @@ bash "$ROOT_DIR/scripts/check_hermetic_test_env.sh" --app-dir "$ROOT_DIR"
 
 # Exercise the pinned native resource-error paths before Dart mocks.
 python3 scripts/test_whisper_cleanup.py
+python3 scripts/test_mcumgr_ios_init.py
 
 # Execute registration with the real compile-time opt-in in a separate isolate.
 # Keep the ordinary suite (including the pinned fail-closed guard) unopted-in.
