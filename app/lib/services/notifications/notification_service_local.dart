@@ -21,6 +21,7 @@ class _LocalNotificationService implements NotificationInterface {
 
   final AwesomeNotifications _awesomeNotifications = AwesomeNotifications();
   bool _initialized = false;
+  ActionHandler? _actionListener;
 
   @override
   Future<void> initialize() async {
@@ -45,9 +46,19 @@ class _LocalNotificationService implements NotificationInterface {
     );
     _initialized = true;
     Logger.debug('initializeNotifications: $initialized');
+    final listener = _actionListener;
+    if (listener != null) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
     if (PhysicalQualification.enabled) return;
     final badgeCount = await _awesomeNotifications.getGlobalBadgeCounter();
     if (badgeCount > 0) await _awesomeNotifications.resetGlobalBadge();
+  }
+
+  /// Kept until [initialize] has run, as Omi's push service does: setting
+  /// listeners before the plugin is initialized is refused.
+  @override
+  Future<void> setActionListener(ActionHandler listener) async {
+    _actionListener = listener;
+    if (_initialized) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
   }
 
   @override

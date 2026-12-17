@@ -36,6 +36,13 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     await super.connect(onConnectionStateChanged: onConnectionStateChanged);
     await Future.delayed(const Duration(seconds: 1));
 
+    // A saved-pendant reconnect calls connect() again on this same object, and
+    // the transport keeps its characteristic streams across a link drop. Drop
+    // the previous session's listeners so each notification is handled once.
+    await _controlSub?.cancel();
+    await _audioSub?.cancel();
+    // Cleared so startAudioSubscription subscribes again on this connect.
+    _audioSub = null;
     _controlSub = transport.getCharacteristicStream(serviceUuid, controlCharacteristicUuid).listen((data) {
       final response = parseResponse(data);
 
@@ -67,7 +74,7 @@ abstract class CustomDeviceConnection extends DeviceConnection {
 
   /// Starts listening to the audio characteristic. Safe to call more than once.
   void startAudioSubscription() {
-    if (_audioSub != null) return;
+    if (_audioSub != null || _audioController.isClosed) return;
     _audioSub = transport.getCharacteristicStream(serviceUuid, audioCharacteristicUuid).listen((data) {
       for (final payload in processAudioFrames(data)) {
         if (payload.isNotEmpty && !_audioController.isClosed) {
@@ -86,6 +93,7 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     }
     await _controlSub?.cancel();
     await _audioSub?.cancel();
+    _audioSub = null;
     await _audioController.close();
     await super.disconnect();
   }

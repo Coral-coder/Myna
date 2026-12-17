@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api/action_items.dart';
 import 'package:omi/backend/schema/action_item.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/action_items/widgets/task_row_parts.dart';
@@ -51,7 +52,7 @@ class _DayTasksPageState extends State<DayTasksPage> {
   DayTasksFetcher get _fetch =>
       widget.fetchTasks ??
       ({required endDate, limit = 50, offset = 0, required startDate}) =>
-          (widget.api ?? ActionItemsApi())
+          (widget.api ?? ActionItemsApi(baseUrl: Env.apiBaseUrl ?? ''))
               .list(limit: limit, offset: offset, startDate: startDate, endDate: endDate);
 
   @override

@@ -134,6 +134,11 @@ class AuthService {
     return AuthSessionSnapshot(ownerUid: user.uid, generation: _sessionGeneration);
   }
 
+  /// The signed-in user for [snapshot], or null once that session has moved on.
+  AuthUserSnapshot? userForSession(AuthSessionSnapshot snapshot) {
+    return isSessionSnapshotCurrent(snapshot) ? _tokenGateway.currentUser : null;
+  }
+
   bool isSessionSnapshotCurrent(AuthSessionSnapshot snapshot) {
     final user = _tokenGateway.currentUser;
     return !_sessionExpired &&

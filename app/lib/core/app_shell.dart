@@ -21,8 +21,6 @@ import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/settings/wrapped_2025_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
-import 'package:omi/myna/pairing_form.dart';
-import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -84,19 +82,6 @@ class _AppShellState extends State<AppShell> {
 
   void openAppLink(Uri uri) async {
     final auth = context.read<AuthenticationProvider>();
-    // myna://pair from the Myna Server's code. Before sign-in the pairing
-    // screen takes it; after, it moves this phone to that server.
-    if (isMynaPairingLink(uri)) {
-      if (!auth.isSignedIn()) return;
-      final paired = await auth.pairWithLink(uri.toString(), () {});
-      if (!mounted) return;
-      if (paired) {
-        OmiFeedback.info(context, 'Paired with your Myna Server.');
-      } else if (auth.pairingError != null) {
-        OmiFeedback.error(context, auth.pairingError!);
-      }
-      return;
-    }
     if (auth.isSignedIn()) {
       final owner = SharedPreferencesUtil().uid;
       final deletion = await auth.checkAccountDeletion();
@@ -478,9 +463,9 @@ class _AppShellState extends State<AppShell> {
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
       try {
-        await PlatformManager.instance.intercom.loginIdentifiedUser(SharedPreferencesUtil().uid);
+        await PlatformManager.instance.intercom.syncCurrentUser();
       } catch (e) {
-        Logger.debug('Failed to login to Intercom: $e');
+        Logger.debug('Failed to identify the Intercom user: $e');
       }
 
       if (!mounted) return false;

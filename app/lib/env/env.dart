@@ -8,6 +8,11 @@ abstract class Env {
   static const productionApiBaseUrl = 'https://api.omi.me/';
   static const _apiBaseUrlFromDefine = String.fromEnvironment('OMI_API_BASE_URL');
   // Not final: start-up runs again after the first-launch server setup.
+  // Kept only for the local-dev journal check; Myna has no Firebase.
+  static const firebaseAuthEmulatorHost = String.fromEnvironment(
+    'OMI_FIREBASE_AUTH_EMULATOR_HOST',
+    defaultValue: '127.0.0.1',
+  );
   static late EnvFields _instance;
   static String? _apiBaseUrlOverride;
   static bool isTestFlight = false;
@@ -38,6 +43,18 @@ abstract class Env {
     // A replacement override is a new trust boundary. The hermetic journey
     // boot re-arms only after it has installed the fixture URL.
     _disarmDebugJourneyCredentialTrust();
+  }
+
+  /// The custody journal can send bearer credentials only to this build's
+  /// fixed authority. A local development phone must use its own Auth emulator.
+  static bool journalAuthority(String? base) {
+    if (base == null || hasApiBaseUrlOverride) return false;
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment || uri.path != '/') return false;
+    if (kLocalDevProfileBuild && F.env != Environment.prod) {
+      return base == _apiBaseUrlFromDefine && uri.host == firebaseAuthEmulatorHost && _isLocalDevelopmentApi(base);
+    }
+    return base == profile.defaultApiBaseUrl && uri.scheme == 'https';
   }
 
   static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;
@@ -253,6 +270,20 @@ abstract class Env {
   static String? get intercomIOSApiKey => _instance.intercomIOSApiKey;
 
   static String? get intercomAndroidApiKey => _instance.intercomAndroidApiKey;
+
+  /// Klaviyo public API key (Site ID) for production mobile push.
+  /// Ships on by default for the prod flavor; override or pass an empty value
+  /// via `--dart-define=OMI_KLAVIYO_PUBLIC_API_KEY=` as a kill switch.
+  static const _klaviyoPublicApiKeyFromDefine = String.fromEnvironment(
+    'OMI_KLAVIYO_PUBLIC_API_KEY',
+    defaultValue: 'UF3yF8',
+  );
+
+  static String? get klaviyoPublicApiKey {
+    if (F.env != Environment.prod) return null;
+    final key = _klaviyoPublicApiKeyFromDefine.trim();
+    return key.isEmpty ? null : key;
+  }
 
   static String? get googleClientId => _instance.googleClientId;
 

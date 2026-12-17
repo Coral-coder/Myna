@@ -7,27 +7,22 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/myna/myna_transcription.dart';
-import 'package:omi/myna/myna_features.dart';
-import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/pages/settings/data_export.dart';
-import 'package:omi/pages/settings/my_devices_page.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/appearance_provider.dart';
-import 'package:omi/providers/device_provider.dart';
+
 import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
-/// The Settings group pages. The Settings sheet shows Account, the five groups here, Integrations
+/// The Settings group pages. The Settings sheet shows Account, the four groups here, Integrations
 /// and Developer Settings; each group row opens one of these pages, which lists the rows that used
 /// to sit at the top level (or on Profile) with their behaviour unchanged.
 ///
@@ -105,58 +100,6 @@ mixin _GroupRows<T extends StatefulWidget> on State<T> {
 }
 
 // -----------------------------------------------------------------------------------------------
-// Device
-
-/// Device: the device's settings, Offline Sync and Phone Calls.
-class DeviceGroupPage extends StatefulWidget {
-  const DeviceGroupPage({super.key});
-
-  @override
-  State<DeviceGroupPage> createState() => _DeviceGroupPageState();
-}
-
-class _DeviceGroupPageState extends State<DeviceGroupPage> with _GroupRows {
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final deviceConnected = context.select<DeviceProvider, bool>((p) => p.isConnected);
-    // The Device Settings page also serves remembered-but-disconnected devices (its Diagnostics
-    // row reads per-device native history that survives a drop, and the persisted pairing exists
-    // before the provider hydrates it on the connect path), so keep the destination while the
-    // app remembers any device instead of only while the link is up.
-    final rememberedDevice = context.select<DeviceProvider, bool>((p) => p.hasRememberedDevice);
-    return _GroupPage(
-      pageKey: 'settings_page_device',
-      title: l10n.device,
-      children: [
-        OmiSettingsGroup(
-          children: [
-            // Every remembered wearable (Omi, Bee), which one is in use, and switching between them.
-            OmiSettingsRow(
-              key: const ValueKey('settings_row_my_devices'),
-              leading: const FaIcon(FontAwesomeIcons.rightLeft),
-              title: 'My Devices',
-              value: '${SharedPreferencesUtil().btDevices.length}',
-              onTap: () async {
-                await routeToPage(context, const MyDevicesPage());
-                if (mounted) setState(() {});
-              },
-            ),
-            if (deviceConnected || rememberedDevice)
-              row(SettingsDestination.device, icon: FontAwesomeIcons.bluetooth, title: l10n.deviceSettings),
-            row(SettingsDestination.offlineSync, icon: FontAwesomeIcons.solidCloud, title: l10n.offlineSync),
-            if (PhoneCallsFeature.visible)
-              row(SettingsDestination.phoneCalls, icon: FontAwesomeIcons.phone, title: l10n.phoneCalls),
-            // Most-opened Settings item: people come here to fix microphone, Bluetooth and notifications.
-            row(SettingsDestination.permissions, icon: FontAwesomeIcons.shieldHalved, title: l10n.permissions),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-// -----------------------------------------------------------------------------------------------
 // Recording & Transcription
 
 /// Recording & Transcription: how Omi hears you (provider, language, vocabulary), your voice and
@@ -172,7 +115,7 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
   final _prefs = SharedPreferencesUtil();
 
   String _transcriptionValue() {
-    return _prefs.useCustomStt ? SttProviderConfig.get(_prefs.customSttConfig.provider).displayName : MynaTranscription.name;
+    return _prefs.useCustomStt ? SttProviderConfig.get(_prefs.customSttConfig.provider).displayName : 'Omi';
   }
 
   String _voiceResponseModeLabel(int mode) {
@@ -212,17 +155,14 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
               value: _transcriptionValue(),
             ),
             row(SettingsDestination.language, icon: FontAwesomeIcons.globe, title: l10n.language),
-            if (mynaShowsDestination(SettingsDestination.customVocabulary))
-              row(SettingsDestination.customVocabulary, icon: FontAwesomeIcons.book, title: l10n.customVocabulary),
+            row(SettingsDestination.customVocabulary, icon: FontAwesomeIcons.book, title: l10n.customVocabulary),
           ],
         ),
         const SizedBox(height: OmiSpacing.xl),
         OmiSettingsGroup(
           children: [
-            if (mynaShowsDestination(SettingsDestination.voiceProfile))
-              row(SettingsDestination.voiceProfile, icon: FontAwesomeIcons.waveSquare, title: l10n.speechProfile),
-            if (mynaShowsDestination(SettingsDestination.people))
-              row(SettingsDestination.people, icon: FontAwesomeIcons.users, title: l10n.identifyingOthers),
+            row(SettingsDestination.voiceProfile, icon: FontAwesomeIcons.waveSquare, title: l10n.speechProfile),
+            row(SettingsDestination.people, icon: FontAwesomeIcons.users, title: l10n.identifyingOthers),
             OmiSettingsRow(
               key: const ValueKey('settings_row_voiceResponseMode'),
               leading: const FaIcon(FontAwesomeIcons.volumeHigh),
@@ -246,7 +186,7 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
         // Background Mode is Android only. Transcribe Later is retired (SCA-4440): audio always uploads.
         if (PlatformService.isAndroid) ...[
           const SizedBox(height: OmiSpacing.xl),
-          OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.warning)),
+          OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.textSecondary)),
           OmiSettingsGroup(
             children: [
               OmiSettingsRow.toggle(
@@ -367,8 +307,8 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
       children: [
         OmiSettingsGroup(
           children: [
-            if (mynaShowsDestination(SettingsDestination.dataPrivacy))
-              row(SettingsDestination.dataPrivacy, icon: FontAwesomeIcons.shield, title: l10n.dataProtection),
+            row(SettingsDestination.permissions, icon: FontAwesomeIcons.shieldHalved, title: l10n.permissions),
+            row(SettingsDestination.dataPrivacy, icon: FontAwesomeIcons.shield, title: l10n.dataProtection),
             if (uid != null && [TargetPlatform.iOS, TargetPlatform.android].contains(Theme.of(context).platform))
               ValueListenableBuilder<bool>(
                 valueListenable: AnalyticsManager.trackingConsent,
@@ -381,7 +321,6 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
                   onChanged: analyticsEnabled ? (enabled) => _setRecordingReportsEnabled(uid, enabled) : null,
                 ),
               ),
-            if (mynaShowsDestination(SettingsDestination.exportData))
             ValueListenableBuilder<bool>(
               valueListenable: DataExport.exportInProgress,
               builder: (context, exporting, _) => OmiSettingsRow(
@@ -394,7 +333,6 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
                 onTap: exporting ? null : () => open(SettingsDestination.exportData),
               ),
             ),
-            if (mynaShowsDestination(SettingsDestination.importData))
             row(
               SettingsDestination.importData,
               icon: FontAwesomeIcons.fileImport,
@@ -491,13 +429,12 @@ class _HelpAboutGroupPageState extends State<HelpAboutGroupPage> with _GroupRows
       children: [
         OmiSettingsGroup(
           children: [
-            if (PlatformService.isIntercomSupported && mynaShowsDestination(SettingsDestination.helpCenter))
+            if (PlatformService.isIntercomSupported)
               row(SettingsDestination.helpCenter, icon: FontAwesomeIcons.book, title: l10n.helpCenter),
-            if (mynaShowsDestination(SettingsDestination.whatsNew))
-              row(SettingsDestination.whatsNew, icon: FontAwesomeIcons.solidStar, title: l10n.whatsNew),
+            row(SettingsDestination.whatsNew, icon: FontAwesomeIcons.solidStar, title: l10n.whatsNew),
           ],
         ),
-        if (MynaFeatures.omiSupport) const SizedBox(height: OmiSpacing.xl),
+        const SizedBox(height: OmiSpacing.xl),
         _buildVersionInfo(),
       ],
     );

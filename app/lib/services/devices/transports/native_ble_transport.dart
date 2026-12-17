@@ -84,6 +84,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       onConnectionState: _handleConnectionState,
       onDeviceReady: _handleDeviceReady,
       onCharacteristicValue: _handleCharacteristicValue,
+      prepareCharacteristicBatch: _prepareCharacteristicBatch,
     );
   }
 
@@ -227,12 +228,15 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   Stream<List<int>> getCharacteristicStream(String serviceUuid, String characteristicUuid) {
     final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
 
-    if (!_streamControllers.containsKey(key)) {
+    final newStream = !_streamControllers.containsKey(key);
+    if (newStream) {
       _streamControllers[key] = StreamController<List<int>>.broadcast();
       _activeSubscriptionKeys.add(key);
-      if (_state == DeviceTransportState.connected) {
-        unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid));
-      }
+    }
+    final retryButton =
+        characteristicUuid.toLowerCase() == buttonTriggerCharacteristicUuid && subscriptionFailures.containsKey(key);
+    if (_state == DeviceTransportState.connected && (newStream || retryButton)) {
+      unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid));
     }
 
     return _streamControllers[key]!.stream;
@@ -241,7 +245,8 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   // Bound missing native callbacks without changing the platform's GATT lifetime.
   static const subscriptionTimeout = Duration(seconds: 20);
 
-  Future<void> _subscribeCharacteristic(String serviceUuid, String characteristicUuid, {bool force = false}) async {
+  Future<void> _subscribeCharacteristic(String serviceUuid, String characteristicUuid,
+      {bool force = false, bool retryButton = true}) async {
     final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
     if (!force && _subscribedSubscriptionKeys.contains(key)) return;
     final generation = _subscriptionGeneration;
@@ -272,14 +277,57 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       _subscribedSubscriptionKeys.remove(key);
       failure = e;
       subscriptionFailures[key] = e;
+      // A failed button subscribe can otherwise leave audio working but all taps silent until reconnect.
+      if (retryButton &&
+          characteristicUuid.toLowerCase() == buttonTriggerCharacteristicUuid &&
+          _hasCharacteristic(serviceUuid, characteristicUuid)) {
+        unawaited(Future<void>.delayed(const Duration(milliseconds: 250), () async {
+          if (generation != _subscriptionGeneration ||
+              _state != DeviceTransportState.connected ||
+              !identical(subscriptionFailures[key], e) ||
+              _streamControllers[key]?.hasListener != true) {
+            return;
+          }
+          await _subscribeCharacteristic(serviceUuid, characteristicUuid, retryButton: false);
+        }));
+      }
       if (isBleAudioCharacteristicUuid(characteristicUuid)) {
         _audioSubscriptionErrors.add(e);
         if (!_nativeOwnsAudioHealth(characteristicUuid)) _armAudioLivenessWatch();
       }
       Logger.debug('[NativeBleTransport] Failed to subscribe $serviceUuid:$characteristicUuid: $e');
     } finally {
-      if (_pendingSubscriptions[key] == generation) _pendingSubscriptions.remove(key);
+      if (_pendingSubscriptions[key] == generation) {
+        _pendingSubscriptions.remove(key);
+        for (final waiter in _subscriptionWaiters.remove(key) ?? const <Completer<void>>[]) {
+          if (!waiter.isCompleted) waiter.complete();
+        }
+      }
     }
+  }
+
+  /// Callers of [ensureNotifying] waiting on a subscription already in flight. Only those callers
+  /// register here, so a transport nobody asks to wait behaves exactly as before.
+  final Map<String, List<Completer<void>>> _subscriptionWaiters = {};
+
+  /// Subscribes to [characteristicUuid] and completes once native has confirmed (or failed to
+  /// confirm) the notification state on the current link, so a request written next cannot race the
+  /// descriptor write and lose its reply. Returns whether notifications are on. Opt-in: only the Bee
+  /// connection calls it, before each control request.
+  Future<bool> ensureNotifying(String serviceUuid, String characteristicUuid) async {
+    final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
+    getCharacteristicStream(serviceUuid, characteristicUuid);
+    if (_state != DeviceTransportState.connected) return false;
+    if (_subscribedSubscriptionKeys.contains(key)) return true;
+    if (_pendingSubscriptions[key] == _subscriptionGeneration) {
+      final waiter = Completer<void>();
+      (_subscriptionWaiters[key] ??= []).add(waiter);
+      // Bounded: a link torn down mid-subscription never strands the caller.
+      await waiter.future.timeout(subscriptionTimeout + const Duration(seconds: 1), onTimeout: () {});
+    } else {
+      await _subscribeCharacteristic(serviceUuid, characteristicUuid);
+    }
+    return _subscribedSubscriptionKeys.contains(key);
   }
 
   bool _hasCharacteristic(String serviceUuid, String characteristicUuid) {
@@ -382,12 +430,10 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     _streamControllers.clear();
   }
 
-  void _addToStream(String serviceUuid, String characteristicUuid, List<int> data) {
-    final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
-    final controller = _streamControllers[key];
+  void _deliverCharacteristicValue(StreamController<List<int>>? controller, bool isOmiAudio, Uint8List data) {
     if (controller != null && !controller.isClosed && controller.hasListener) {
       controller.add(data);
-    } else if (characteristicUuid.toLowerCase() == audioDataStreamCharacteristicUuid) {
+    } else if (isOmiAudio) {
       // Native stays subscribed after capture cancels its listener, and the
       // pendant then streams instead of storing. Never drop those packets.
       OrphanAudioRoute.deliver(deviceId, data);
@@ -506,13 +552,39 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     }
   }
 
+  void _resetAudioLiveness() {
+    _audioSilenceResubscribes = 0;
+    _audioLivenessTimer?.cancel();
+  }
+
   void _handleCharacteristicValue(String serviceUuid, String characteristicUuid, Uint8List value) {
-    if (isBleAudioCharacteristicUuid(characteristicUuid) && value.isNotEmpty) {
-      _audioSilenceResubscribes = 0;
-      _audioLivenessTimer?.cancel();
+    final characteristicKey = characteristicUuid.toLowerCase();
+    if (isBleAudioCharacteristicUuid(characteristicKey) && value.isNotEmpty) {
+      _resetAudioLiveness();
       ingressByteObserver?.call(deviceId, value.length);
     }
-    _addToStream(serviceUuid, characteristicUuid, value);
+    final controller = _streamControllers['${serviceUuid.toLowerCase()}:$characteristicKey'];
+    _deliverCharacteristicValue(controller, characteristicKey == audioDataStreamCharacteristicUuid, value);
+  }
+
+  ValueChanged<Uint8List> _prepareCharacteristicBatch(String serviceKey, String characteristicKey) {
+    final key = '$serviceKey:$characteristicKey';
+    var controller = _streamControllers[key];
+    final isOmiAudio = characteristicKey == audioDataStreamCharacteristicUuid;
+    final isAudio = isBleAudioCharacteristicUuid(characteristicKey);
+    var resetLiveness = false;
+    return (value) {
+      if (isAudio && value.isNotEmpty) {
+        if (!resetLiveness) {
+          _resetAudioLiveness();
+          resetLiveness = true;
+        }
+        ingressByteObserver?.call(deviceId, value.length);
+      }
+      // Observers may synchronously retire or create a stream during delivery.
+      if (controller?.isClosed != false) controller = _streamControllers[key];
+      _deliverCharacteristicValue(controller, isOmiAudio, value);
+    };
   }
 
   bool get _hasAudioSubscription {

@@ -11,6 +11,7 @@ import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -626,7 +627,9 @@ class SiriIntegration extends SiriEventsApi {
         ApiResult<ActionItemsResponse> result;
         try {
           result = await (_testTaskPageFetcher?.call(limit: limit, offset: page * limit, completed: completed) ??
-                  ActionItemsApi().list(limit: limit, offset: page * limit, completed: completed))
+                  ActionItemsApi(
+                    baseUrl: Env.apiBaseUrl ?? '',
+                  ).list(limit: limit, offset: page * limit, completed: completed))
               .timeout(const Duration(seconds: 10));
         } catch (error) {
           Logger.debug('Siri task traversal failed: $error');
@@ -665,7 +668,7 @@ class SiriIntegration extends SiriEventsApi {
       try {
         Future<ApiResult<List<ServerConversation>>> fetch() =>
             _testConversationPageFetcher?.call(limit: limit, offset: page * limit, startDate: cutoff) ??
-            ConversationApi().list(
+            ConversationApi(baseUrl: Env.apiBaseUrl ?? '').list(
               limit: limit,
               offset: page * limit,
               statuses: const [ConversationStatus.completed],
@@ -1054,9 +1057,9 @@ class SiriIntegration extends SiriEventsApi {
               if (provider.liveCaptureSource == null) {
                 await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice);
               }
-              if (provider.isPaused) await provider.resumeDeviceRecording();
+              if (provider.isPaused) await provider.resumeDeviceRecording(source: CaptureMuteSource.siri);
             },
-            stop: provider.pauseCapture,
+            stop: () => provider.pauseCapture(source: CaptureMuteSource.siri),
             listening: () =>
                 !provider.isPaused &&
                 (provider.liveCaptureSource != null ||
