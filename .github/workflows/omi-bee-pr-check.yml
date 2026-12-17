@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OMI_REF: a1b58c895411c6974552bb0c7fab7f70c5f6b155
+  OMI_REF: c4a52111636c05ec427b1ac82a0e4f0cde973b60
 
 jobs:
   check:
@@ -91,7 +91,7 @@ jobs:
       - name: Bee and device unit tests (non-Bee devices included)
         run: >-
           flutter test
-          test/unit/bee_cloud_api_test.dart test/unit/bee_encrypted_audio_test.dart
+          test/unit/bee_cloud_api_test.dart test/unit/bee_encrypted_audio_test.dart test/unit/custom_device_reconnect_listener_test.dart
           test/unit/bee_connection_battery_test.dart test/unit/native_bluetooth_discoverer_bee_test.dart
           test/unit/native_ble_transport_resync_test.dart test/unit/native_bluetooth_discoverer_plaud_test.dart
           test/unit/native_bluetooth_discoverer_scan_outcome_test.dart test/services/devices/
