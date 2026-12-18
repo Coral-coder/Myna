@@ -204,6 +204,11 @@ jobs:
           echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           security find-identity -v -p codesigning "$KEYCHAIN"
 
+      - name: Set up signing through the App Store Connect API
+        # Xcode's own account access fails ("Authentication failed") for this
+        # project, so the certificate and profiles come from the API instead.
+        run: python3 .github/scripts/manual_signing.py setup
+
       - name: Archive
         run: |
           set -o pipefail
@@ -212,10 +217,6 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Myna.xcarchive" \
             -skipMacroValidation -skipPackagePluginValidation \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             > archive.log 2>&1 || {
@@ -230,30 +231,13 @@ jobs:
         # NOT contact App Store Connect's upload endpoint, so it can't hit the
         # "Error Downloading App Information" outage. The upload job ships it.
         run: |
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>export</string>
-            <key>teamID</key><string>$TEAM_ID</string>
-            <key>signingStyle</key><string>automatic</string>
-            <key>uploadSymbols</key><true/>
-            <key>manageAppVersionAndBuildNumber</key><false/>
-          </dict>
-          </plist>
-          PLIST
+          cat "$RUNNER_TEMP/ExportOptions.plist"
           set -o pipefail
           rm -rf "$RUNNER_TEMP/export"
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Myna.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             2>&1 | tee export.log
           ipa="$(ls "$RUNNER_TEMP/export"/*.ipa 2>/dev/null | head -1)"
           [ -n "$ipa" ] || { echo "::error::Export produced no .ipa."; exit 1; }
@@ -312,6 +296,10 @@ jobs:
             upload.log
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Revoke the one-off certificate and profiles
+        if: always()
+        run: python3 .github/scripts/manual_signing.py cleanup || true
 
       - name: Remove the API key and keychain
         if: always()
