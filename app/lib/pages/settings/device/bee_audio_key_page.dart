@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
+import 'package:omi/services/devices/bee_test_login_store.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
@@ -93,6 +94,22 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     BeeAccountAuth.diagnostics = (m) => unawaited(DebugLogManager.logWarning(m).catchError((Object _) {}));
     super.initState();
     _reload();
+    unawaited(_prefillTestLogin());
+  }
+
+  /// Test builds only: fill the login fields from the remembered values so the
+  /// tester enters them once. Only blank fields are filled, so nothing typed is
+  /// overwritten. Off a test build this is a no-op.
+  Future<void> _prefillTestLogin() async {
+    if (!BeeTestLoginStore.enabled) return;
+    final login = await BeeTestLoginStore.load();
+    if (!mounted) return;
+    setState(() {
+      if (_blank(_sessionToken)) _sessionToken.text = login.sessionToken;
+      if (_blank(_passphrase)) _passphrase.text = login.passphrase;
+      if (_blank(_proof)) _proof.text = login.proof;
+      if (_blank(_secret)) _secret.text = login.secret;
+    });
   }
 
   @override
@@ -113,12 +130,25 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   Future<void> _runFetch(Future<BeeKeyMaterial> Function() fetch) async {
     final l10n = context.l10n;
     setState(() => _fetching = true);
+    // Test builds remember the login so it needn't be re-entered each build.
+    // Saved before the fetch, so it persists even when the fetch then fails
+    // (e.g. recovery not found). A no-op off a test build.
+    await BeeTestLoginStore.save(
+      sessionToken: _sessionToken.text,
+      passphrase: _passphrase.text,
+      proof: _proof.text,
+      secret: _secret.text,
+    );
     try {
       await fetch();
-      _sessionToken.clear();
-      _passphrase.clear();
-      _proof.clear();
-      _secret.clear();
+      // A test build keeps the fields so the login stays entered; otherwise
+      // clear these secrets once they are no longer needed.
+      if (!BeeTestLoginStore.enabled) {
+        _sessionToken.clear();
+        _passphrase.clear();
+        _proof.clear();
+        _secret.clear();
+      }
       await _reload();
       AppSnackbar.showSnackbarSuccess(l10n.beeAudioKeySaved);
     } on BeeCloudException catch (e) {
