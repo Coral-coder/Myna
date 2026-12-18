@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/myna/bee_key_prompt.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/app_update/patch_updates.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
@@ -667,6 +668,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     if (SharedPreferencesUtil().devLogsToFileEnabled) {
       DebugLogManager.setEnabled(true);
     }
+    BeeKeyPrompt.start();
 
     super.initState();
   }
