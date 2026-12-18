@@ -29,3 +29,9 @@ Each entry: what changed, why, and whether it belongs in the PR.
 - What: `.github/scripts/manual_signing.py` and `testflight.yml` on this branch. Setup reuses the CI's own distribution certificate, whose private key is kept encrypted with the App Store Connect key in the Actions cache. It makes a new one only when none is kept or Apple no longer lists it. Cleanup deletes the build's profiles and keychain and never revokes or deletes a certificate.
 - Why: the first version made a one-off certificate every run and revoked it at the end. Each revoke made Apple email that a distribution certificate was revoked (runs 50216831396 and 50223095548, certificates CGWV7AJ86Y and JGQ2NW2J45). Only the runs' own certificates were revoked.
 - Not in the Omi PR: this file and workflow are Myna's own build setup.
+
+### Myna test builds: Bee fetch follows the phone's proxy (Dec 18)
+- What: with `--dart-define=MYNA_TEST_BUILD=true` (set only in Myna's TestFlight workflow), the Bee key fetch reads the phone's own proxy setting through a small native channel (`MynaSystemProxy` in AppDelegate.swift, `bee_system_proxy.dart`) and sends its requests through it. Debug Logs note which proxy was used (host and port only).
+- Why: Dart's HttpClient only reads proxy environment variables, which an iOS app doesn't have, so the fetch always connected directly and a debugging proxy never saw it. We need that traffic visible to debug the recovery 404s.
+- Not changed: the Bee-domain-only host check, no redirects, and certificate checks. There was no pinning to drop: the client already trusts the phone's own trusted roots plus Bee's CA.
+- Omi PR: not part of PR #27791. Without the flag nothing changes.

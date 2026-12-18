@@ -239,6 +239,7 @@ final class QuickActionsIconPatcher: NSObject {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     MynaBeeKeychain.register(messenger: messenger)
+    MynaSystemProxy.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
       do {
@@ -1779,6 +1780,49 @@ final class OmiSharedAudioSessionBackend: OmiVoiceNoteSessionBackend {
 /// and "bee.token.<id>", written AfterFirstUnlockThisDeviceOnly. The bundle id and
 /// team are Myna's, so the default access group is the same. Only bee.* accounts
 /// are served; Myna's other items stay private.
+/// Myna test builds: the phone's own proxy for one https address (the Wi-Fi
+/// proxy setting, or a proxy a VPN profile sets), so the Bee key fetch can go
+/// through it and a debugging proxy can see that traffic. Dart's HttpClient only
+/// reads proxy environment variables, which an iOS app doesn't have.
+/// Answers {"host", "port"}, {"pac": true} when the phone uses a proxy script
+/// (not followed), or nil for a direct connection. Read by
+/// lib/services/devices/connectors/bee_system_proxy.dart.
+enum MynaSystemProxy {
+  static func register(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "com.lightwave.myna/system_proxy", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "proxyFor" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        guard let text = (call.arguments as? [String: Any])?["url"] as? String,
+              let url = URL(string: text), url.scheme == "https" else {
+          result(nil)
+          return
+        }
+        result(proxy(for: url))
+      }
+  }
+
+  static func proxy(for url: URL) -> [String: Any]? {
+    guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() else { return nil }
+    let list = CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as NSArray
+    for case let entry as NSDictionary in list {
+      guard let type = entry[kCFProxyTypeKey as String] as? String else { continue }
+      if type == (kCFProxyTypeNone as String) { return nil }
+      if type == (kCFProxyTypeHTTPS as String) || type == (kCFProxyTypeHTTP as String) {
+        guard let host = entry[kCFProxyHostNameKey as String] as? String, !host.isEmpty,
+              let port = (entry[kCFProxyPortNumberKey as String] as? NSNumber)?.intValue, port > 0 else { continue }
+        return ["host": host, "port": port]
+      }
+      if type == (kCFProxyTypeAutoConfigurationURL as String) || type == (kCFProxyTypeAutoConfigurationJavaScript as String) {
+        return ["pac": true]
+      }
+    }
+    return nil
+  }
+}
+
 enum MynaBeeKeychain {
   static let service = "com.lightwave.myna"
 

@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
+import 'package:omi/services/devices/connectors/bee_system_proxy.dart';
 
 // Fetches a Bee bracelet's signed key token from Bee's account backend, using
 // the same HTTP calls the Bee app makes. It only ever reads the key token for
@@ -442,7 +443,10 @@ O7DQDauCiADKtu32MihtwqC6dHwZl9B9Ss5rIFNcYZSpNg5KAKq5KDVeoqDf2g==
 /// An HTTP client for Bee's hosts that trusts the system roots plus Bee's own
 /// CA ([beeCaCertificatesPem]), with normal chain and hostname checks. Used
 /// only for requests to Bee ([BeeAccountAuth.isBeeHost]).
-http.Client beeHttpClient() {
+///
+/// [proxy] is a findProxy answer ("PROXY host:port") from [BeeSystemProxy], set
+/// only in Myna test builds; without it the client connects directly.
+http.Client beeHttpClient({String? proxy}) {
   final context = SecurityContext(withTrustedRoots: true);
   for (final pem in beeCaCertificatesPem) {
     try {
@@ -451,7 +455,9 @@ http.Client beeHttpClient() {
       // Already trusted or unreadable on this platform; the system roots still apply.
     }
   }
-  return IOClient(HttpClient(context: context));
+  final httpClient = HttpClient(context: context);
+  if (proxy != null) httpClient.findProxy = (_) => proxy;
+  return IOClient(httpClient);
 }
 
 /// Reproduces the Bee app's own account auth so the key can be fetched the way
@@ -467,6 +473,9 @@ class BeeAccountAuth {
   /// Where fetch diagnostics go (hosts, paths and HTTP status codes only, never
   /// tokens, proof, secret or passphrase). The key page points it at Debug Logs.
   static void Function(String message)? diagnostics;
+
+  /// Myna test builds: the phone's proxy for Bee's hosts, logged to Debug Logs.
+  static Future<String?> _phoneProxy() => BeeSystemProxy.forUrl(Uri.https(authHost, '/'), note: _diag);
 
   static void _diag(String message) {
     try {
@@ -561,7 +570,7 @@ class BeeAccountAuth {
     String deviceIdHex,
     http.Client? client,
   ) async {
-    final c = client ?? beeHttpClient();
+    final c = client ?? beeHttpClient(proxy: await _phoneProxy());
     try {
       final ephemeral = await _mintEphemeral(sessionToken: sessionToken, client: c);
       _diag('session accepted');
@@ -626,7 +635,7 @@ class BeeAccountAuth {
     String deviceIdHex,
     http.Client? client,
   ) async {
-    final c = client ?? beeHttpClient();
+    final c = client ?? beeHttpClient(proxy: await _phoneProxy());
     try {
       final ephemeral = await _mintEphemeral(sessionToken: sessionToken, client: c);
       final hosts = await _apiHosts(ephemeral: ephemeral, client: c);

@@ -177,6 +177,7 @@ jobs:
           # archive below signs it. 1.0 keeps the TestFlight app's version train.
           flutter build ios --release --flavor prod --no-codesign \
             --dart-define=OMI_APP_PROFILE=mobile_beta \
+            --dart-define=MYNA_TEST_BUILD=true \
             --build-name 1.0 --build-number "$BUILD_NUMBER"
 
       - name: Install the API key
