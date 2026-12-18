@@ -11,6 +11,7 @@ import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Import, replace or remove one Bee bracelet's audio key.
@@ -88,6 +89,8 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
 
   @override
   void initState() {
+    // Fetch diagnostics (hosts and status codes only) go to Debug Logs when they're on.
+    BeeAccountAuth.diagnostics = (m) => unawaited(DebugLogManager.logWarning(m).catchError((Object _) {}));
     super.initState();
     _reload();
   }

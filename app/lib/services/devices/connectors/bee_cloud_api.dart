@@ -464,6 +464,16 @@ class BeeAccountAuth {
   // key paths.
   static const List<String> apiHostCandidates = ['api-3.ce-beeai-services.com', authHost];
 
+  /// Where fetch diagnostics go (hosts, paths and HTTP status codes only, never
+  /// tokens, proof, secret or passphrase). The key page points it at Debug Logs.
+  static void Function(String message)? diagnostics;
+
+  static void _diag(String message) {
+    try {
+      diagnostics?.call('[Bee fetch] $message');
+    } catch (_) {}
+  }
+
   /// Domains of Bee's compute-edge API hosts.
   static const List<String> apiHostSuffixes = ['.ce-beeai-services.com', '.ce.bee.amazon.dev'];
 
@@ -552,6 +562,7 @@ class BeeAccountAuth {
     final c = client ?? beeHttpClient();
     try {
       final ephemeral = await _mintEphemeral(sessionToken: sessionToken, client: c);
+      _diag('session accepted');
       final hosts = await _apiHosts(ephemeral: ephemeral, client: c);
 
       // The recovery blob can live on a different host from the key endpoint, so
@@ -567,11 +578,14 @@ class BeeAccountAuth {
           ps = await opener.open(blob);
           break;
         } on BeeCloudException catch (e) {
+          _diag('recovery on $apiHost: $e');
           // A blob that won't open means a wrong passphrase, unless another host's opens.
           if (e.reason == BeeFetchFailure.wrongPassphrase) {
             openError = e;
           } else {
-            otherError = e;
+            // Report the first host's answer: it is the account's own host when
+            // /endpoints named one, so a fallback's 404 doesn't hide it.
+            otherError ??= e;
           }
         }
       }
@@ -630,6 +644,7 @@ class BeeAccountAuth {
   /// The account's API host from GET /endpoints first, then the fallbacks.
   static Future<List<String>> _apiHosts({required String ephemeral, required http.Client client}) async {
     final discovered = await _discoverApiHost(ephemeral: ephemeral, client: client);
+    _diag('hosts to try: ${[if (discovered != null) discovered, ...apiHostCandidates.where((h) => h != discovered)].join(', ')}');
     return [
       if (discovered != null) discovered,
       for (final host in apiHostCandidates)
@@ -648,18 +663,34 @@ class BeeAccountAuth {
         beeUri(authHost, '/endpoints'),
         headers: {'Accept': 'application/json', 'x-bee-ephemeral-token': ephemeral},
       );
-    } on BeeCloudException {
+    } on BeeCloudException catch (e) {
+      _diag('endpoints lookup failed: ${e.reason.name}${e.detail == null ? '' : ' (${e.detail})'}');
       return null;
     }
-    if (response.statusCode < 200 || response.statusCode >= 300) return null;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _diag('endpoints lookup HTTP ${response.statusCode}');
+      return null;
+    }
     final endpoints = _tryJsonMap(response.bodyBytes)?['endpoints'];
-    if (endpoints is! List) return null;
+    if (endpoints is! List) {
+      _diag('endpoints reply had no endpoints list');
+      return null;
+    }
     for (final entry in endpoints) {
       if (entry is Map && entry['type'] == 'api' && entry['url'] is String) {
-        final host = apiHostFromEndpointUrl(entry['url'] as String);
-        if (host != null) return host;
+        final raw = entry['url'] as String;
+        final host = apiHostFromEndpointUrl(raw);
+        if (host != null) {
+          _diag('account API host from Bee: $host');
+          return host;
+        }
+        // Log only the scheme, host and port Bee named, so a refused host shows up.
+        final uri = Uri.tryParse(raw.trim().toLowerCase().startsWith('http') ? raw.trim() : 'https://${raw.trim()}');
+        _diag('account API host refused by the Bee host check: '
+            '${uri == null ? 'unparseable' : '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}'}');
       }
     }
+    _diag('endpoints reply named no usable API host');
     return null;
   }
 
@@ -693,6 +724,7 @@ class BeeAccountAuth {
         );
         return BeeKeyFetchResult(token, apiHost);
       } on BeeCloudException catch (e) {
+        _diag('key on $apiHost: $e');
         lastError = e;
       }
     }
