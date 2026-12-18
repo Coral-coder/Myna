@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OMI_REF: e960a1f31f0d158033e411a1fe49cc6d25e2b35d
+  OMI_REF: 8c46e09bda43d09ba735b54b37084157ae7df5d1
 
 jobs:
   check:
