@@ -66,6 +66,41 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      - name: Check the App Store Connect key
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keycheck"
+          printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/keycheck/k.p8"
+          python3 - "$RUNNER_TEMP/keycheck/k.p8" <<'PY'
+          import base64, json, subprocess, sys, time, urllib.request, urllib.error, os
+          def b64(b): return base64.urlsafe_b64encode(b).rstrip(b"=")
+          kid, iss = os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"]
+          now = int(time.time())
+          h = b64(json.dumps({"alg": "ES256", "kid": kid, "typ": "JWT"}).encode())
+          p = b64(json.dumps({"iss": iss, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}).encode())
+          der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", sys.argv[1]], input=h + b"." + p, capture_output=True, check=True).stdout
+          i = 2 + (1 if der[1] & 0x80 else 0)
+          rl = der[i + 1]; r = der[i + 2:i + 2 + rl]; j = i + 2 + rl
+          sl = der[j + 1]; s = der[j + 2:j + 2 + sl]
+          sig = r[-32:].rjust(32, b"\0") + s[-32:].rjust(32, b"\0")
+          tok = (h + b"." + p + b"." + b64(sig)).decode()
+          for path in ["/v1/apps?limit=1", "/v1/bundleIds?filter[identifier]=com.lightwave.myna,com.lightwave.myna.widget&include=bundleIdCapabilities", "/v1/profiles?limit=1"]:
+              req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": "Bearer " + tok})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      body = json.load(resp)
+                      print(path, "->", resp.status)
+                      if "bundleIds" in path:
+                          for d in body.get("data", []):
+                              print("  bundle", d["attributes"]["identifier"])
+                          for c in body.get("included", []):
+                              print("  capability", c["attributes"].get("capabilityType"))
+              except urllib.error.HTTPError as e:
+                  print(path, "->", e.code, e.read().decode()[:400])
+                  sys.exit(1)
+          PY
+          rm -rf "$RUNNER_TEMP/keycheck"
+
       - name: Select Xcode 27 or later
         run: |
           xcode=$(ls -d /Applications/Xcode_2[7-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
