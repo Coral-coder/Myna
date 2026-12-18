@@ -728,6 +728,8 @@ class BeeAccountAuth {
     required String ephemeral,
     required http.Client client,
   }) async {
+    // What each path answered, for the debug log when none has a blob. Status codes only.
+    final answers = <String>[];
     for (final path in recoveryPaths) {
       final response = await _send(
         client,
@@ -735,11 +737,15 @@ class BeeAccountAuth {
         beeUri(apiHost, path),
         headers: {'Accept': 'application/json', 'x-bee-ephemeral-token': ephemeral},
       );
-      if (response.statusCode < 200 || response.statusCode >= 300) continue;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        answers.add('$path ${response.statusCode}');
+        continue;
+      }
       final blob = beeRecoveryBlobFromResponse(response.bodyBytes);
       if (blob != null) return blob;
+      answers.add('$path ${response.statusCode} no blob');
     }
-    throw const BeeCloudException(BeeFetchFailure.recoveryNotFound);
+    throw BeeCloudException(BeeFetchFailure.recoveryNotFound, '$apiHost: ${answers.join(', ')}');
   }
 
   /// POST {api}/encryption/verify with proof/secret -> true when accepted.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/myna/myna_bee_key_store.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
@@ -505,7 +506,18 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     secureDeviceIds.value = {...secureDeviceIds.value, id: ids.deviceIdHex};
     _trace('secure_ids', {'sealed': ids.isSealed});
 
-    final material = await BeeKeyStore.load(id);
+    var material = await BeeKeyStore.load(id);
+    if (material == null) {
+      // Myna: use the key this phone already saved for this bracelet (Myna's earlier store or the
+      // Swift app's Keychain items), and keep it in this store from now on. A bare 16-byte key names
+      // no bracelet, so it is tried, and the first decrypted audio confirms it.
+      final saved = await MynaBeeKeyStore.loadForDevice(ids.deviceIdHex);
+      if (saved != null && !saved.isForAnotherBracelet(ids.deviceIdHex)) {
+        material = saved;
+        await BeeKeyStore.save(id, saved);
+        _trace('myna_saved_key', {'token': saved.isToken});
+      }
+    }
     if (material != null && material.isForAnotherBracelet(ids.deviceIdHex)) {
       // A token only works on the bracelet it was issued for. Don't install it
       // or decrypt with it. A bare key names no bracelet, so it is tried, and

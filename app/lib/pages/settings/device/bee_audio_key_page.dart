@@ -11,6 +11,7 @@ import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 
 /// Import, replace or remove one Bee bracelet's audio key.
 ///
@@ -118,8 +119,11 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
       await _reload();
       AppSnackbar.showSnackbarSuccess(l10n.beeAudioKeySaved);
     } on BeeCloudException catch (e) {
+      // Reason and HTTP status codes only; no tokens. Written to Debug Logs when they're on.
+      Logger.warning('[Bee] key fetch failed: $e');
       AppSnackbar.showSnackbarError(beeFetchFailureText(l10n, e.reason));
-    } catch (_) {
+    } catch (e) {
+      Logger.warning('[Bee] key fetch failed: ${e.runtimeType}');
       AppSnackbar.showSnackbarError(l10n.beeAudioKeyFetchFailed);
     } finally {
       if (mounted) setState(() => _fetching = false);
