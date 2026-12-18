@@ -1,0 +1,24 @@
+# Bee PR #27791: changes made after review, and why
+
+Each entry: what changed, why, and whether it belongs in the PR.
+
+## 2026-12-18: host check covers all of Bee's own domains
+- Was: auth.beeai-services.com, or a host ending in .ce-beeai-services.com or .ce.bee.amazon.dev.
+- Now: any host on beeai-services.com, ce-beeai-services.com or bee.amazon.dev (the domain itself or any subdomain). Anything else is refused. https on port 443 only, as before.
+- Why: Bee can rename or add servers inside its own domains. A short fixed list breaks the key fetch for an account Bee points at a new server. The reviewer's intent (Bee hosts only, credentials never sent elsewhere) still holds: look-alikes such as beeai-services.com.evil.com or notbee.amazon.dev are refused, and tests cover both sides.
+- Redirects: unchanged. Still never followed (followRedirects = false on every Bee request; test "a redirect is not followed").
+- PR: yes. This touches the host restriction the reviewer accepted on Dec 18, so the PR reply must say why.
+
+## 2026-12-18: key fetch logs each host's answer
+- Logs the account host Bee names, any host it refused, each recovery path's HTTP status, and each host's key answer, to the app's Debug Logs. No tokens, passphrases or keys are logged.
+- The error shown is now the account's own host's, not the last fallback's.
+- Why: a new account's fetch said "no key was returned" with nothing showing which server answered what.
+- PR: yes, as a diagnostics improvement.
+
+## 2026-12-18: pop-up when a connected bracelet's audio can't be read
+- Any setup result that stops audio (no key, wrong key, key refused, and so on) opens a pop-up. When the key is missing it says so, says no audio comes through until it's added, and says how to get it, with a button to the key page.
+- Why: pairing showed "connected" with no audio and no prompt; the key status only showed on the key page.
+- PR: related to the reviewer's open item 1 (no-audio, action-needed state), but this is the app-level pop-up only. The PR still needs Omi's own no-audio state plus a test.
+
+## Myna-only (not for the PR)
+- Reads a key Myna already saved on the phone (Myna keychain bridge).

@@ -128,6 +128,16 @@ void main() {
       expect(BeeAccountAuth.beeUri('api-7.ce-beeai-services.com', '/x').host, 'api-7.ce-beeai-services.com');
       expect(() => BeeAccountAuth.beeUri('ce-beeai-services.com.example.com', '/x'), throwsArgumentError);
       expect(() => BeeAccountAuth.beeUri('evil-ce-beeai-services.com', '/x'), throwsArgumentError);
+      // Renamed or new servers on Bee's own domains are accepted.
+      expect(BeeAccountAuth.isBeeHost('keys.beeai-services.com'), isTrue);
+      expect(BeeAccountAuth.isBeeHost('api-12.ce.bee.amazon.dev'), isTrue);
+      expect(BeeAccountAuth.isBeeHost('new-api.bee.amazon.dev'), isTrue);
+      expect(BeeAccountAuth.isBeeHost('API-3.CE-BEEAI-SERVICES.COM.'), isTrue);
+      // Look-alikes outside Bee's domains are refused.
+      expect(BeeAccountAuth.isBeeHost('notbee.amazon.dev'), isFalse);
+      expect(BeeAccountAuth.isBeeHost('amazon.dev'), isFalse);
+      expect(BeeAccountAuth.isBeeHost('beeai-services.com.evil.com'), isFalse);
+      expect(BeeAccountAuth.isBeeHost('xbeeai-services.com'), isFalse);
     });
 
     test('an endpoint URL is used only when it is an https Bee host', () {

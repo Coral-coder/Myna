@@ -54,7 +54,7 @@ import 'package:omi/services/devices/connectors/bee_protocol.dart';
 //    entry whose "type" is "api" names the account's API host (an
 //    api-N.ce-beeai-services.com host). That host is tried first, then the
 //    fixed fallbacks in [BeeAccountAuth.apiHostCandidates]. A host that isn't
-//    one of Bee's ([BeeAccountAuth.isBeeHost]) is ignored.
+//    on one of Bee's domains ([BeeAccountAuth.isBeeHost]) is ignored.
 // 3. On the first host that serves it, GET /encryption/recovery (and the
 //    fallback paths in [BeeAccountAuth.recoveryPaths]) with
 //    x-bee-ephemeral-token. The longest base64 value in the reply is the
@@ -474,14 +474,16 @@ class BeeAccountAuth {
     } catch (_) {}
   }
 
-  /// Domains of Bee's compute-edge API hosts.
-  static const List<String> apiHostSuffixes = ['.ce-beeai-services.com', '.ce.bee.amazon.dev'];
+  /// Bee's own domains. Any host on one of them counts as Bee's, so a server
+  /// Bee renames or adds inside these domains keeps working; a host on any
+  /// other domain is refused.
+  static const List<String> beeDomains = ['beeai-services.com', 'ce-beeai-services.com', 'bee.amazon.dev'];
 
-  /// Whether [host] is one of Bee's: the auth host or a compute-edge API host.
+  /// Whether [host] is on one of Bee's domains ([beeDomains]).
   static bool isBeeHost(String host) {
-    final h = host.toLowerCase();
-    if (h == authHost) return true;
-    return apiHostSuffixes.any((suffix) => h.length > suffix.length && h.endsWith(suffix));
+    var h = host.toLowerCase();
+    if (h.endsWith('.')) h = h.substring(0, h.length - 1);
+    return beeDomains.any((d) => h == d || h.endsWith('.$d'));
   }
 
   /// Builds a request URL, refusing any host that isn't one of Bee's.
