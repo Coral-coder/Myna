@@ -47,3 +47,15 @@ Why: on a brand-new account with a just-reset bracelet there is no saved-reconne
 Not changed: the saved-reconnect and presence-probe scans (already carried the Bee service). No other device's recognition rules changed.
 
 Untested: BLE discovery can't be exercised without the bracelet. Unit tests cover the Dart recognition change; the native sweep timing is unverified on hardware, and whether her Omi pendant still pairs through the interleaved scan needs a real check.
+
+### Recovery blob: unwrap Bee's base64 JSON envelope (Dec 18)
+
+What: `beeRecoveryBlobFromResponse` (`bee_cloud_api.dart`) now descends into a base64 string whose bytes are themselves JSON, so it reaches the real `cipherText` inside Bee's envelope instead of handing the envelope to AES-GCM.
+
+Why (confirmed from a live capture, not inferred): Bee's `GET /encryption/recovery` returns `{"ok":true,"blob":"<base64>"}`, and that `blob` decodes to a second JSON layer `{"cipherText":"<base64>","version":1}`. The extractor walked only the outer JSON and picked the longest base64 string, which was `blob`; it decoded that once to the inner JSON's bytes (not ciphertext) and passed those to `beeGcmOpen`, which read the first 12 bytes of `{"cipherText` as the IV and the JSON text as the ciphertext. GCM authentication failed for every passphrase and for both the modern and legacy keys, surfacing as "invalid passphrase." The real ciphertext (632 bytes) sits one level deeper in `cipherText`. The fix: when a base64 string decodes to valid JSON, walk that JSON too; raw ciphertext is not valid UTF-8 JSON, so it still falls through unchanged.
+
+Not changed: the KDF (modern v2 then legacy v1), the passphrase normalization, the `[12-byte IV][ciphertext][16-byte tag]` framing, and the Bee-domain-only / no-redirect rules.
+
+Untested beyond the unit tests: two new tests assert the extractor returns the inner `cipherText` from the real double-wrapped envelope and still reads a flat `cipherText`. Whether the v1 KDF and GCM framing then decrypt this account's `version:1` ciphertext can only be confirmed by a real fetch on the bracelet; if "invalid passphrase" persists after this fix, the next suspect is the v1 key derivation or the inner framing for `version:1`.
+
+Omi PR: part of PR #27791. Omi's port needs the same envelope unwrap; the longest-base64 heuristic alone misses Bee's current `{cipherText, version}` wrapping.
