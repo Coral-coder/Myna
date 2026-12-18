@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/myna/myna_bee_key_store.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
+import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/myna_keychain.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
 // Test vectors below were generated with Python's `cryptography` package
@@ -34,25 +39,125 @@ class _NullTransport extends DeviceTransport {
   Future<void> dispose() async {}
 }
 
+/// A bracelet that answers the handshake's control commands. Replies use the
+/// firmware's framing: status 0x8000, the command id, then the payload.
+class _FakeBeeTransport extends DeviceTransport {
+  _FakeBeeTransport(
+      {required this.sealed, this.secureId = const [1, 2, 3, 4, 5, 6, 7, 8], this.dropOn, this.upOnConnect = false});
+
+  final bool sealed;
+  final List<int> secureId;
+
+  /// Command after which the link drops instead of answering.
+  final int? dropOn;
+
+  /// [connect] reports the link up, as NativeBleTransport does.
+  final bool upOnConnect;
+
+  final _control = StreamController<List<int>>.broadcast();
+  final _state = StreamController<DeviceTransportState>.broadcast(sync: true);
+  final writes = <int>[];
+  List<int>? installedToken;
+  int audioSubscriptions = 0;
+
+  /// The session nonce the bracelet hands out; a test can change it to stand
+  /// for a new link.
+  List<int> nonce = vNonce;
+
+  void emit(DeviceTransportState s) => _state.add(s);
+
+  List<int>? _payloadFor(int cmd) => switch (cmd) {
+        beeCmdGetSecureIds => [...secureId, sealed ? 1 : 0],
+        beeCmdSetEncryptionKey => const [],
+        beeCmdGetSessionNonce => nonce,
+        beeCmdGetDeviceState => const [1, 1],
+        beeCmdGetFirmwareVersion => const [1, 6, 0], // 0.6.1
+        _ => null,
+      };
+
+  @override
+  String get deviceId => 'test-bee-device';
+  @override
+  Future<void> connect() async {
+    if (upOnConnect) emit(DeviceTransportState.connected);
+  }
+
+  @override
+  Future<void> disconnect() async {}
+  @override
+  Future<bool> isConnected() async => true;
+  @override
+  Future<bool> ping() async => true;
+  @override
+  Stream<List<int>> getCharacteristicStream(String s, String c) {
+    if (c == beeAudioCharacteristicUuid) {
+      audioSubscriptions++;
+      return const Stream.empty();
+    }
+    return _control.stream;
+  }
+
+  @override
+  Future<List<int>> readCharacteristic(String s, String c) async => [];
+  @override
+  Future<void> writeCharacteristic(String s, String c, List<int> d) async {
+    final cmd = d[0] | (d[1] << 8);
+    writes.add(cmd);
+    if (cmd == beeCmdSetEncryptionKey) installedToken = d.sublist(2);
+    if (cmd == dropOn) {
+      emit(DeviceTransportState.disconnected);
+      return;
+    }
+    final payload = _payloadFor(cmd);
+    if (payload == null) return;
+    scheduleMicrotask(() => _control.add([0x00, 0x80, cmd & 0xFF, cmd >> 8, ...payload]));
+  }
+
+  @override
+  Stream<DeviceTransportState> get connectionStateStream => _state.stream;
+  @override
+  Future<void> dispose() async {}
+}
+
+const _handshakeCommands = [beeCmdGetSecureIds, beeCmdSetEncryptionKey, beeCmdGetSessionNonce, beeCmdGetDeviceState];
+
 List<int> _hex(String s) => [for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)];
 
 const vKey = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f];
 const vNonce = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac];
-const vToken = [0xbe, 0xef, 0x00, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55];
+// 108-byte test token: magic, device id, then vKey at bytes 12..27, then filler.
+final vToken = _hex(
+    'beef00010102030405060708101112131415161718191a1b1c1d1e1f3333333333333333333333333333333355555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555');
 const vCounterA = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0x00, 0x00, 0x00, 0x01];
 const vSeqA = 0x00000001;
-const vPlainA = [0x01, 0x08, 0x0f, 0x16, 0x1d, 0x24, 0x2b, 0x32, 0x39, 0x40, 0x47, 0x4e, 0x55, 0x5c, 0x63, 0x6a, 0x71, 0x78, 0x7f, 0x86, 0x8d, 0x94, 0x9b, 0xa2, 0xa9, 0xb0, 0xb7, 0xbe, 0xc5, 0xcc, 0xd3, 0xda, 0xe1, 0xe8, 0xef, 0xf6, 0xfd, 0x04, 0x0b, 0x12];
-const vCipherA = [0xb9, 0x71, 0x92, 0x11, 0xac, 0x79, 0x67, 0x2f, 0x91, 0x38, 0x68, 0xbe, 0x34, 0xaf, 0xed, 0x4b, 0x43, 0xd4, 0xe7, 0x2c, 0x62, 0x68, 0x20, 0x74, 0x8d, 0x9b, 0xbb, 0x2d, 0x42, 0xe6, 0xba, 0xe2, 0x66, 0x2d, 0xc5, 0x39, 0x35, 0x00, 0xe5, 0xe0];
+final vPlainA = _hex('01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b12');
+final vCipherA = _hex('b9719211ac79672f913868be34afed4b43d4e72c626820748d9bbb2d42e6bae2662dc5393500e5e0');
 const vCounterB = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0x00, 0xab, 0xcd, 0xef];
 const vSeqB = 0x00abcdef;
 const vPlainB = [0xef, 0xf6, 0xfd, 0x04, 0x0b];
 const vCipherB = [0x74, 0xf6, 0x9b, 0x38, 0x12];
 const vCounterWrap = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xff, 0xff, 0xff, 0xff];
 const vSeqWrap = 0xffffffff;
-const vPlainWrap = [0xff, 0x06, 0x0d, 0x14, 0x1b, 0x22, 0x29, 0x30, 0x37, 0x3e, 0x45, 0x4c, 0x53, 0x5a, 0x61, 0x68, 0x6f, 0x76, 0x7d, 0x84, 0x8b, 0x92, 0x99, 0xa0, 0xa7, 0xae, 0xb5, 0xbc, 0xc3, 0xca, 0xd1, 0xd8, 0xdf, 0xe6, 0xed, 0xf4, 0xfb, 0x02, 0x09, 0x10, 0x17, 0x1e, 0x25, 0x2c, 0x33, 0x3a, 0x41, 0x48];
-const vCipherWrap = [0xf0, 0xfb, 0x7d, 0x13, 0x80, 0xef, 0xc7, 0x1d, 0xd3, 0x1f, 0xd8, 0x32, 0x82, 0x43, 0x0d, 0xd0, 0x4b, 0x83, 0xeb, 0xd3, 0xa9, 0x83, 0x97, 0xd6, 0xea, 0xba, 0xa2, 0xf0, 0x7e, 0x3c, 0x15, 0x0b, 0xd0, 0x3b, 0xb6, 0xbb, 0xe5, 0x1f, 0x97, 0x5e, 0xb5, 0xb9, 0x88, 0x28, 0xfa, 0x3c, 0x6f, 0x55];
-const vStreamPackets = <List<int>>[[0x00, 0x00, 0x00, 0x64, 0xe7, 0x05, 0x06, 0x06, 0x97, 0x3b, 0x09, 0xc6, 0xe4, 0x7b, 0xbb, 0x2f, 0x4f, 0xcc, 0x07, 0x3c, 0x48, 0x91, 0x61, 0xaa, 0x86, 0x4b, 0x32, 0x1a, 0x4e, 0x7c, 0x86, 0xa4, 0xb2, 0x7b], [0x00, 0x00, 0x00, 0x65, 0x18, 0x85, 0x6e, 0x46, 0x87, 0x4a, 0x33, 0x1b, 0x4f, 0x7d, 0x87, 0x4a, 0x52, 0x0a, 0x8c, 0x98, 0x86, 0x24, 0xed, 0x09, 0x04, 0x40, 0x6c, 0x8a, 0x29, 0xf8, 0xa9, 0x43, 0x3a, 0x70, 0x9b, 0x41, 0x76, 0x93, 0x97, 0x60, 0xa5, 0x99, 0xa8, 0x40, 0x73, 0x2f, 0x90, 0x51, 0x92, 0x97, 0xa8, 0x28, 0x93, 0x19], [0x00, 0x00, 0x00, 0x66, 0x85, 0x27, 0xee, 0x0a, 0x07, 0x43, 0x6f, 0x89, 0x2a, 0xfb, 0xaa, 0x40, 0x39, 0x9d, 0x78, 0x33, 0xc9], [0x00, 0x00, 0x00, 0x67, 0xc7, 0xf7, 0x68, 0x99, 0xe8, 0x77, 0xa9, 0x41, 0x72, 0x2e, 0x91, 0x50, 0x93, 0x96, 0xa9, 0x29, 0x92, 0x18, 0x31, 0xe2, 0xc6, 0x73, 0x6e, 0xfe, 0x5c, 0xf4, 0xa1, 0x55, 0x89, 0xee, 0xf2, 0xc3, 0xf3, 0x00, 0xd9, 0x4e, 0xd3, 0x69, 0x73, 0x26, 0xde, 0x77, 0xa5, 0x29, 0xff, 0x6c, 0xbd, 0xc0, 0x25, 0x3e, 0x47, 0x36, 0x8b, 0x03, 0x76, 0x12, 0xff, 0xf7, 0x6c, 0xfa], [0x00, 0x00, 0x00, 0x68, 0x95, 0x1f, 0x36, 0xe5, 0xc1, 0x74, 0x69, 0xf9, 0x5b, 0xf3, 0xa6, 0x52, 0x8e, 0xe9, 0xf5, 0xc4, 0xf4, 0x07, 0xde, 0x49, 0xd4, 0x6e, 0x74, 0x21, 0xd9, 0x9c, 0x40, 0x5d]];
-const vStreamFrames = <List<int>>[[0xff, 0xf1, 0x60, 0x40, 0x05, 0x5f, 0xfc, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13], [0xff, 0xf1, 0x60, 0x40, 0x05, 0xff, 0xfc, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14]];
+final vPlainWrap =
+    _hex('ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a4148');
+final vCipherWrap =
+    _hex('f0fb7d1380efc71dd31fd83282430dd04b83ebd3a98397d6eabaa2f07e3c150bd03bb6bbe51f975eb5b98828fa3c6f55');
+final vStreamPackets = <List<int>>[
+  _hex('00000064e7050606973b09c6e47bbb2f4fcc073c489161aa864b321a4e7c86a4b27b'),
+  _hex('0000006518856e46874a331b4f7d874a520a8c988624ed0904406c8a29f8a9433a709b4176939760a599a840732f90519297a8289319'),
+  _hex('000000668527ee0a07436f892afbaa40399d7833c9'),
+  _hex(
+      '00000067c7f76899e877a941722e91509396a929921831e2c6736efe5cf4a15589eef2c3f300d94ed3697326de77a529ff6cbdc0253e47368b037612fff76cfa'),
+  _hex('00000068951f36e5c17469f95bf3a6528ee9f5c4f407de49d46e7421d99c405d'),
+];
+// Every whole frame in vStreamPackets, from the first one: nothing is held back.
+final vStreamFrames = <List<int>>[
+  _hex('fff16040037ffc1010101010101010101010101010101010101010'),
+  _hex('fff16040041ffc11111111111111111111111111111111111111111111111111'),
+  _hex('fff1604004bffc121212121212121212121212121212121212121212121212121212121212'),
+  _hex('fff16040055ffc1313131313131313131313131313131313131313131313131313131313131313131313'),
+  _hex('fff1604005fffc14141414141414141414141414141414141414141414141414141414141414141414141414141414'),
+];
 
 void main() {
   group('counter block', () {
@@ -142,11 +247,33 @@ void main() {
       expect(BeeKeyMaterial.parse(b64)!.bytes, vToken);
     });
 
-    test('unusable lengths are refused', () {
+    test('only 16-byte keys and 108-byte tokens are accepted', () {
       expect(BeeKeyMaterial.fromBytes(List<int>.filled(15, 1)), isNull);
       expect(BeeKeyMaterial.fromBytes(List<int>.filled(20, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(28, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(64, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(107, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(109, 1)), isNull);
       expect(BeeKeyMaterial.parse(''), isNull);
       expect(BeeKeyMaterial.parse('abc'), isNull);
+    });
+  });
+
+  group('device match', () {
+    test('a token is bound only to the bracelet it names', () {
+      final m = BeeKeyMaterial.fromBytes(vToken)!;
+      expect(m.deviceIdHex, '0102030405060708');
+      expect(m.isBoundTo('0102030405060708'), isTrue);
+      expect(m.isBoundTo('0102030405060708'.toUpperCase()), isTrue);
+      expect(m.isBoundTo('0807060504030201'), isFalse);
+      expect(m.isForAnotherBracelet('0807060504030201'), isTrue);
+      expect(m.isForAnotherBracelet('0102030405060708'), isFalse);
+    });
+
+    test('a bare key is bound to no bracelet, and names no other one', () {
+      final m = BeeKeyMaterial.fromBytes(vKey)!;
+      expect(m.isBoundTo('0102030405060708'), isFalse);
+      expect(m.isForAnotherBracelet('0102030405060708'), isFalse);
     });
   });
 
@@ -178,7 +305,7 @@ void main() {
   });
 
   group('ADTS reassembly', () {
-    test('frames spanning packets come out whole after the warm-up frames', () {
+    test('frames spanning packets come out whole, the first frame included', () {
       final d = BeeAudioDecryptor(vKey);
       final asm = BeeAdtsAssembler();
       final frames = <List<int>>[];
@@ -186,6 +313,24 @@ void main() {
         frames.addAll(asm.append(d.decryptPacket(p, vNonce)!));
       }
       expect(frames, vStreamFrames);
+    });
+
+    test('a false sync word does not stall the stream', () {
+      // A header-like 0xFFF1 whose length field runs to the 8191-byte maximum,
+      // then two real frames. The assembler skips the bad header at once
+      // instead of buffering kilobytes waiting for it.
+      final asm = BeeAdtsAssembler();
+      final bogus = [0xFF, 0xF1, 0x60, 0x43, 0xFF, 0xFF, 0xFC, 0x00];
+      final out = asm.append([...bogus, ...vStreamFrames[0], ...vStreamFrames[1], ...vStreamFrames[0]]);
+      expect(out.take(2).toList(), [vStreamFrames[0], vStreamFrames[1]]);
+    });
+
+    test('a header with an impossible length is skipped', () {
+      final asm = BeeAdtsAssembler();
+      // Length 3, shorter than the header itself.
+      final tiny = [0xFF, 0xF1, 0x60, 0x40, 0x00, 0x7F, 0xFC];
+      final out = asm.append([...tiny, ...vStreamFrames[0], ...vStreamFrames[1]]);
+      expect(out.first, vStreamFrames[0]);
     });
   });
 
@@ -202,18 +347,301 @@ void main() {
       }
       expect(frames, vStreamFrames);
     });
+
+    BeeDeviceConnection nullConnection() => BeeDeviceConnection(
+          BtDevice(id: 'test-bee-device', name: 'Bee Test', type: DeviceType.bee, rssi: -40),
+          _NullTransport(),
+        );
+    BeeEncryptionStatus? nullStatus() => BeeDeviceConnection.encryptionStatus.value['test-bee-device'];
+
+    test('a stream that starts mid-frame is not called a wrong key', () {
+      BeeDeviceConnection.encryptionStatus.value = const {};
+      final conn = nullConnection();
+      conn.debugSetEncryptedSession(vKey, vNonce);
+      // The second packet starts inside a frame, as a packet after a reconnect can.
+      for (final p in vStreamPackets.skip(1)) {
+        conn.processAudioFrames(p);
+      }
+      expect(nullStatus(), isNot(BeeEncryptionStatus.keyDoesNotDecrypt));
+    });
+
+    test('audio with no whole frame is called a wrong key', () {
+      BeeDeviceConnection.encryptionStatus.value = const {};
+      final conn = nullConnection();
+      conn.debugSetEncryptedSession(vKey, vNonce);
+      // Ciphertext that wasn't made with this key decrypts to noise.
+      final packets = [
+        for (var seq = 0; seq < 40; seq++) [0, 0, 0, seq, for (var j = 0; j < 200; j++) (seq * 31 + j * 7) & 0xFF],
+      ];
+      var bytes = 0;
+      for (final p in packets) {
+        expect(nullStatus(), isNull, reason: 'called wrong after only $bytes bytes');
+        conn.processAudioFrames(p);
+        bytes += p.length - 4;
+        if (bytes >= BeeDeviceConnection.keyCheckBytes) break;
+      }
+      expect(nullStatus(), BeeEncryptionStatus.keyDoesNotDecrypt);
+    });
+
+    test('forgetting a bracelet drops its key, status and secure id', () async {
+      BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
+      const id = 'forget-bee';
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      BeeDeviceConnection.encryptionStatus.value = {id: BeeEncryptionStatus.ready, 'other': BeeEncryptionStatus.ready};
+      BeeDeviceConnection.secureDeviceIds.value = {id: '0102030405060708', 'other': '0807060504030201'};
+
+      await BeeDeviceConnection.forget(id);
+
+      expect(await BeeKeyStore.load(id), isNull);
+      expect(BeeKeyStore.hasKeyCached(id), isFalse);
+      expect(BeeDeviceConnection.encryptionStatus.value, {'other': BeeEncryptionStatus.ready});
+      expect(BeeDeviceConnection.secureDeviceIds.value, {'other': '0807060504030201'});
+    });
+  });
+
+  group('handshake', () {
+    const id = 'hs-bee';
+    late _FakeBeeTransport transport;
+    late BeeDeviceConnection conn;
+
+    Future<bool> run(String firmware) => conn.debugFinishSetup(firmware);
+    BeeEncryptionStatus? status() => BeeDeviceConnection.encryptionStatus.value[id];
+    List<List<int>> feed(Iterable<List<int>> packets) => [for (final p in packets) ...conn.processAudioFrames(p)];
+
+    void connectTo(_FakeBeeTransport t) {
+      transport = t;
+      conn = BeeDeviceConnection(BtDevice(id: id, name: 'Bee', type: DeviceType.bee, rssi: -40), t);
+      t.emit(DeviceTransportState.connected);
+    }
+
+    late InMemoryMynaKeychain mynaKeychain;
+
+    setUp(() {
+      BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
+      BeeDeviceConnection.encryptionStatus.value = const {};
+      mynaKeychain = InMemoryMynaKeychain();
+      MynaBeeKeyStore.backendForTesting = MynaInMemoryBeeSecureBackend();
+      MynaBeeKeyStore.mynaKeychainForTesting = mynaKeychain;
+    });
+
+    // Myna: a bracelet the Swift Myna app set up keeps its saved key, with no prompt.
+    test('Myna: uses the bare key Myna saved for this sealed bracelet, confirmed by its audio', () async {
+      mynaKeychain.items['bee.key.0102030405060708'] = Uint8List.fromList(vKey);
+      connectTo(_FakeBeeTransport(sealed: true));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds, beeCmdGetSessionNonce, beeCmdGetDeviceState]);
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      expect(feed(vStreamPackets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+      // Kept in this app's store from now on.
+      expect((await BeeKeyStore.load(id))!.bytes, vKey);
+    });
+
+    test('Myna: never uses a saved token issued for another bracelet', () async {
+      mynaKeychain.items['bee.token.default'] = Uint8List.fromList(vToken);
+      connectTo(_FakeBeeTransport(sealed: true, secureId: const [9, 9, 9, 9, 9, 9, 9, 9]));
+      expect(await run('0.6.1'), isTrue);
+      expect(status(), BeeEncryptionStatus.sealedNoKey);
+      expect(await BeeKeyStore.load(id), isNull);
+    });
+
+    test('installs the token on an unsealed bracelet, then subscribes', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, _handshakeCommands);
+      expect(transport.installedToken, vToken);
+      // Not ready until audio has decoded.
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      expect(conn.isEncryptedStream, isTrue);
+      expect(transport.audioSubscriptions, 1);
+      expect(feed(vStreamPackets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+    });
+
+    test('reuses the key a sealed bracelet already has', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: true));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds, beeCmdGetSessionNonce, beeCmdGetDeviceState]);
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      expect(feed(vStreamPackets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+    });
+
+    test('a right bare key on a sealed bracelet is ready only once its audio decodes', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vKey)!);
+      connectTo(_FakeBeeTransport(sealed: true));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds, beeCmdGetSessionNonce, beeCmdGetDeviceState]);
+      expect(transport.installedToken, isNull);
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      expect(transport.audioSubscriptions, 1);
+      expect(feed(vStreamPackets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+    });
+
+    test('a wrong bare key on a sealed bracelet reaches keyDoesNotDecrypt, never ready', () async {
+      final seen = <BeeEncryptionStatus>[];
+      void record() {
+        final s = BeeDeviceConnection.encryptionStatus.value[id];
+        if (s != null) seen.add(s);
+      }
+
+      BeeDeviceConnection.encryptionStatus.addListener(record);
+      addTearDown(() => BeeDeviceConnection.encryptionStatus.removeListener(record));
+      final wrongKey = [for (var i = 0; i < 16; i++) 0xA0 + i];
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(wrongKey)!);
+      connectTo(_FakeBeeTransport(sealed: true));
+      expect(await run('0.6.1'), isTrue);
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      // The bracelet's real audio (made with vKey), well past keyCheckBytes.
+      final d = BeeAudioDecryptor(vKey);
+      final plain = [for (var i = 0; i < 150; i++) ...vStreamFrames[i % vStreamFrames.length]];
+      final packets = <List<int>>[];
+      for (var seq = 0, off = 0; off < plain.length; seq++, off += 160) {
+        final chunk = plain.sublist(off, off + 160 > plain.length ? plain.length : off + 160);
+        final header = [0, 0, (seq >> 8) & 0xFF, seq & 0xFF];
+        packets.add([...header, ...d.decrypt(chunk, beeCounterBlock(vNonce, seq)!)]);
+      }
+      expect(plain.length, greaterThan(BeeDeviceConnection.keyCheckBytes));
+      expect(feed(packets), isEmpty);
+      expect(status(), BeeEncryptionStatus.keyDoesNotDecrypt);
+      expect(seen, isNot(contains(BeeEncryptionStatus.ready)));
+    });
+
+    test('never installs another bracelet\'s token', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false, secureId: const [9, 9, 9, 9, 9, 9, 9, 9]));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(transport.installedToken, isNull);
+      expect(status(), BeeEncryptionStatus.wrongDevice);
+      expect(BeeDeviceConnection.secureDeviceIds.value[id], '0909090909090909');
+      // Still subscribes, so the bracelet doesn't hold audio back.
+      expect(transport.audioSubscriptions, 1);
+    });
+
+    test('a sealed bracelet with no key reports sealedNoKey', () async {
+      connectTo(_FakeBeeTransport(sealed: true));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(status(), BeeEncryptionStatus.sealedNoKey);
+    });
+
+    test('a bare key cannot be installed on an unsealed bracelet', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vKey)!);
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(status(), BeeEncryptionStatus.needsFullToken);
+    });
+
+    test('a link that drops mid-handshake sends nothing more and does not subscribe', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false, dropOn: beeCmdGetSecureIds));
+      expect(await run('0.6.1'), isFalse);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(transport.installedToken, isNull);
+      expect(transport.audioSubscriptions, 0);
+    });
+
+    test('a reconnect during the handshake stops the old run and starts a new one', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      final t = _FakeBeeTransport(sealed: false, dropOn: beeCmdGetSecureIds);
+      connectTo(t);
+      final result = run('0.6.1');
+      // The link comes back before the old handshake's reply would have arrived.
+      t.emit(DeviceTransportState.connected);
+      expect(await result, isFalse);
+      await pumpEventQueue();
+      // The old run sent nothing more; the new link got its own GetSecureIds.
+      expect(t.writes, [beeCmdGetSecureIds, beeCmdGetSecureIds]);
+      expect(t.installedToken, isNull);
+      expect(t.audioSubscriptions, 0);
+    });
+
+    test('a link that drops and returns after the handshake runs it again with the new nonce', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, _handshakeCommands);
+      expect(transport.audioSubscriptions, 1);
+
+      // A native auto-reconnect: the bracelet hands out a new session nonce.
+      const nonce2 = [0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc];
+      transport.emit(DeviceTransportState.disconnected);
+      // Audio that arrives while the link is down is dropped, not decrypted with the old nonce.
+      expect(conn.processAudioFrames(vStreamPackets.first), isEmpty);
+      transport.nonce = nonce2;
+      transport.emit(DeviceTransportState.connected);
+      await pumpEventQueue();
+
+      expect(transport.writes, [..._handshakeCommands, ..._handshakeCommands]);
+      expect(transport.audioSubscriptions, 1);
+      // A new session: not ready again until its audio decodes.
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+
+      // The same audio, encrypted under the new nonce (CTR is symmetric, so
+      // decrypting the plaintext with nonce2 gives nonce2's ciphertext).
+      final d = BeeAudioDecryptor(vKey);
+      final packets = [
+        for (final p in vStreamPackets)
+          [
+            ...p.sublist(0, 4),
+            ...d.decryptPacket([...p.sublist(0, 4), ...d.decryptPacket(p, vNonce)!], nonce2)!
+          ],
+      ];
+      expect(feed(packets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+    });
+
+    test('a forced reconnect through connect() runs one handshake, not two', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vKey)!);
+      final t = _FakeBeeTransport(sealed: true, upOnConnect: true);
+      transport = t;
+      conn = BeeDeviceConnection(BtDevice(id: id, name: 'Bee', type: DeviceType.bee, rssi: -40), t);
+      await conn.connect();
+      expect(t.writes.where((c) => c == beeCmdGetSessionNonce), hasLength(1));
+
+      // The link drops and a saved device's reconnect calls connect() again on
+      // this object; the link comes up inside that call.
+      t.emit(DeviceTransportState.disconnected);
+      t.writes.clear();
+      await conn.connect();
+      await pumpEventQueue();
+      expect(t.writes.where((c) => c == beeCmdGetSecureIds), hasLength(1));
+      expect(t.writes.where((c) => c == beeCmdGetSessionNonce), hasLength(1));
+      expect(status(), BeeEncryptionStatus.awaitingAudio);
+      expect(feed(vStreamPackets), vStreamFrames);
+      expect(status(), BeeEncryptionStatus.ready);
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    test('firmware before 0.6.1 skips the handshake', () async {
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.0'), isTrue);
+      expect(transport.writes, isEmpty);
+      expect(conn.isEncryptedStream, isFalse);
+      expect(status(), isNull);
+      expect(transport.audioSubscriptions, 1);
+    });
   });
 
   group('firmware gate', () {
-    test('0.6.1+ is unsupported only until a key is stored', () async {
+    test('0.6.1+ is unsupported only until that bracelet has a key', () async {
       final backend = InMemoryBeeSecureBackend();
       BeeKeyStore.backendForTesting = backend;
       final dev = BtDevice(id: 'x', name: 'Bee', type: DeviceType.bee, rssi: -40).copyWith(firmwareRevision: '0.6.19');
+      final other =
+          BtDevice(id: 'y', name: 'Bee', type: DeviceType.bee, rssi: -40).copyWith(firmwareRevision: '0.6.19');
       expect(dev.isBeeFirmwareUnsupported, isTrue);
-      await BeeKeyStore.save(BeeKeyMaterial.fromBytes(vToken)!);
+      await BeeKeyStore.save('x', BeeKeyMaterial.fromBytes(vToken)!);
       expect(dev.isBeeFirmwareUnsupported, isFalse);
-      expect((await BeeKeyStore.load())!.bytes, vToken);
-      await BeeKeyStore.clear();
+      // A key for one bracelet doesn't clear the warning for another.
+      expect(other.isBeeFirmwareUnsupported, isTrue);
+      expect((await BeeKeyStore.load('x'))!.bytes, vToken);
+      expect(await BeeKeyStore.load('y'), isNull);
+      await BeeKeyStore.clear('x');
       expect(dev.isBeeFirmwareUnsupported, isTrue);
     });
 
