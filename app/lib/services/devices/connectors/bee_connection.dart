@@ -165,6 +165,51 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   @override
   BleAudioCodec get audioCodec => BleAudioCodec.aac;
 
+  // Bee screen/LED brightness. Confirmed against the original Myna app's
+  // BeeManager/BeeProtocol, which drove this while the bracelet was synced:
+  // SetBrightness (0xC016) takes [0x01, level] and GetBrightness (0xC017)
+  // reports [0x01] -> level, both with level 0-255. The Omi settings slider is
+  // 0-100%, so map that to the firmware's byte and back.
+  static const int _cmdSetBrightness = 0xC016;
+  static const int _cmdGetBrightness = 0xC017;
+
+  int? _lastLedPercent;
+
+  @override
+  Future<int> performGetFeatures() async => OmiFeatures.ledDimming;
+
+  @override
+  Future<void> performSetLedDimRatio(int ratio) async {
+    final percent = ratio.clamp(0, 100);
+    final byte = (percent * 255 / 100).round().clamp(0, 255);
+    final epoch = connectionEpoch;
+    if (!_stillConnected(epoch)) return;
+    try {
+      if (transport is NativeBleTransport) {
+        await _awaitControlNotifying();
+        if (!_stillConnected(epoch)) return;
+      }
+      await transport.writeCharacteristic(
+          serviceUuid, controlCharacteristicUuid, encodeCommand(_cmdSetBrightness, [0x01, byte]));
+      _lastLedPercent = percent;
+      _trace('led_set', {'percent': percent});
+    } catch (e) {
+      _trace('led_set_failed', {'error': e.runtimeType.toString()});
+    }
+  }
+
+  @override
+  Future<int?> performGetLedDimRatio() async {
+    final epoch = connectionEpoch;
+    if (!_stillConnected(epoch)) return _lastLedPercent;
+    final reply = await _request(_cmdGetBrightness, const [0x01], epoch: epoch);
+    if (reply != null && reply.answers == _cmdGetBrightness && reply.payload.isNotEmpty) {
+      final byte = reply.payload.first & 0xFF;
+      _lastLedPercent = (byte * 100 / 255).round().clamp(0, 100);
+    }
+    return _lastLedPercent;
+  }
+
   @override
   Map<String, dynamic> parseResponse(List<int> data) {
     if (data.length < 2) return {'type': 'unknown', 'data': data};
