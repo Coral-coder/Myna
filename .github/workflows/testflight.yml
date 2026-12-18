@@ -219,12 +219,23 @@ jobs:
             -skipMacroValidation -skipPackagePluginValidation \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            MARKETING_VERSION=1.0.0 \
             > archive.log 2>&1 || {
               grep -E ': error: |error:' archive.log | sort -u | head -60 | while IFS= read -r line; do echo "::error::$line"; done
               tail -80 archive.log
               exit 1
             }
           echo "Archived build $BUILD_NUMBER."
+          APP="$(ls -d "$RUNNER_TEMP/Myna.xcarchive/Products/Applications/"*.app | head -1)"
+          bad=0
+          while IFS= read -r plist; do
+            v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || echo none)
+            b=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist" 2>/dev/null || echo none)
+            echo "$plist: $v ($b)"
+            case "$plist" in *.framework/*) continue;; esac
+            if [ "$v" != "1.0.0" ] || [ "$b" != "$BUILD_NUMBER" ]; then bad=1; fi
+          done < <(find "$APP" -name Info.plist \( -path '*.app/Info.plist' -o -path '*.appex/Info.plist' \))
+          [ "$bad" = 0 ] || { echo "::error::An app, watch app or extension doesn't carry version 1.0.0 ($BUILD_NUMBER)."; exit 1; }
 
       - name: Export a signed .ipa (no upload)
         # destination=export produces an App Store-signed .ipa on disk and does
