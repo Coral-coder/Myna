@@ -26,11 +26,15 @@ enum OmiAccessoryCatalog {
         /// An over-the-air name substring. Apple requires a company id or service UUID beside it and
         /// matches them together.
         var bluetoothName: String? = nil
+        /// Disambiguates two descriptors of one device type and kind so each keeps a unique telemetry
+        /// key. The Bee needs two `service` descriptors (its 16-bit advertised service and its full
+        /// 128-bit GATT service), so the short one carries `keySuffix: "short"`.
+        var keySuffix: String? = nil
 
         /// How the descriptor finds the device: `service`, `name` (with a company id) or `company`.
         var kind: String { bluetoothName != nil ? "name" : serviceUuid != nil ? "service" : "company" }
         /// The entry in pick telemetry, e.g. `limitless_name` (Dart `AccessoryCatalogEntry.key`).
-        var key: String { "\(deviceType)_\(kind)" }
+        var key: String { "\(deviceType)_\(kind)" + (keySuffix.map { "_\($0)" } ?? "") }
     }
 
     /// The name the app shows for an accessory: the picker's "Omi #2" or "Omi · 7A3F" (and an early
@@ -63,6 +67,14 @@ enum OmiAccessoryCatalog {
               serviceUuid: nil, companyId: 0x005D, manufacturerData: [0x04, 0x56, 0xCF, 0x00]),
         Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
               serviceUuid: "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", companyId: nil, manufacturerData: nil),
+        // Before pairing (a factory-reset bracelet), the Bee advertises its 16-bit short service 0xD5C4;
+        // the full 128-bit GATT service appears only after connecting. Original Myna's scanner filters on
+        // both (BeeProtocol.advertisedServiceShort "D5C4" + serviceUUID). A descriptor carries one service
+        // UUID, so the picker needs a second Bee entry for the short form, or the iOS 26 picker never
+        // matches a reset bracelet and pairing needs the separate Bee app first. keySuffix keeps its
+        // telemetry key distinct from the full-service entry above.
+        Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
+              serviceUuid: "D5C4", companyId: nil, manufacturerData: nil, keySuffix: "short"),
         Entry(deviceType: "fieldy", name: "Fieldy", asset: "assets/images/fieldy.webp",
               serviceUuid: "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", companyId: nil, manufacturerData: nil),
         Entry(deviceType: "friendPendant", name: "Friend", asset: "assets/images/friend-pendant.webp",

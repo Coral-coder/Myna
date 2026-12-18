@@ -49,6 +49,10 @@ const String plaudWriteCharUuid = "00002bb1-0000-1000-8000-00805f9b34fb";
 const String plaudNotifyCharUuid = "00002bb0-0000-1000-8000-00805f9b34fb";
 
 const String beeServiceUuid = "03d5d5c4-a86c-11ee-9d89-8f2089a49e7e";
+// The 16-bit service a factory-reset Bee advertises before pairing (BeeProtocol.advertisedServiceShort in
+// original Myna). CoreBluetooth reports it in short form; the full GATT service above appears only after
+// connecting, so discovery must match both.
+const String beeAdvertisedServiceUuid = "d5c4";
 const String beeAudioCharacteristicUuid = "b189a505-a86c-11ee-a5fb-8f2089a49e7e";
 
 const String fieldyServiceUuid = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
