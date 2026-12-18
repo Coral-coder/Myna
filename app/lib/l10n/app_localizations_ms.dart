@@ -16856,6 +16856,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get beeEncryptionReady => 'Audio tersulit berfungsi.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'Kunci ditetapkan. Menunggu audio daripada gelang untuk mengesahkannya.';
+
+  @override
   String get beeEncryptionOpus => 'Gelang menghantar audio Opus, yang belum dapat dinyahkod oleh Omi daripada Bee.';
 
   @override

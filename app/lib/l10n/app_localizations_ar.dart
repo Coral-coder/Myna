@@ -16710,6 +16710,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get beeEncryptionReady => 'الصوت المشفّر يعمل.';
 
   @override
+  String get beeEncryptionAwaitingAudio => 'تم ضبط المفتاح. في انتظار صوت من السوار للتأكد منه.';
+
+  @override
   String get beeEncryptionOpus => 'يرسل السوار صوتًا بصيغة Opus، ولا يفك Omi ترميزه من Bee بعد.';
 
   @override
