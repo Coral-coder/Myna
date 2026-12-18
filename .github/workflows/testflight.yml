@@ -66,7 +66,7 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Check the App Store Connect key
+      - name: Check the App Store Connect key and register the bundle IDs
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/keycheck"
@@ -84,20 +84,52 @@ jobs:
           sl = der[j + 1]; s = der[j + 2:j + 2 + sl]
           sig = r[-32:].rjust(32, b"\0") + s[-32:].rjust(32, b"\0")
           tok = (h + b"." + p + b"." + b64(sig)).decode()
-          for path in ["/v1/apps?limit=1", "/v1/bundleIds?filter[identifier]=com.lightwave.myna,com.lightwave.myna.widget&include=bundleIdCapabilities", "/v1/profiles?limit=1"]:
-              req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": "Bearer " + tok})
+          API = "https://api.appstoreconnect.apple.com"
+          def call(method, path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(API + path, data=data, method=method, headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
               try:
                   with urllib.request.urlopen(req, timeout=30) as resp:
-                      body = json.load(resp)
-                      print(path, "->", resp.status)
-                      if "bundleIds" in path:
-                          for d in body.get("data", []):
-                              print("  bundle", d["attributes"]["identifier"])
-                          for c in body.get("included", []):
-                              print("  capability", c["attributes"].get("capabilityType"))
+                      return resp.status, json.load(resp)
               except urllib.error.HTTPError as e:
-                  print(path, "->", e.code, e.read().decode()[:400])
-                  sys.exit(1)
+                  return e.code, e.read().decode()[:500]
+          st, _ = call("GET", "/v1/apps?limit=1")
+          print("key check /v1/apps ->", st)
+          if st != 200:
+              sys.exit(1)
+          # Register what the pure Omi app signs (main app, widget, watch app)
+          # and turn on the capabilities its entitlements ask for. Idempotent.
+          want = {
+              "com.lightwave.myna": ("Myna", ["PUSH_NOTIFICATIONS", "APPLE_ID_AUTH", "ASSOCIATED_DOMAINS", "HOT_SPOT", "ACCESS_WIFI_INFORMATION", "APP_GROUPS", "HEALTHKIT"]),
+              "com.lightwave.myna.widget": ("Myna widget", ["APP_GROUPS"]),
+              "com.lightwave.myna.watchapp": ("Myna watch", []),
+          }
+          for ident, (name, caps) in want.items():
+              st, body = call("GET", "/v1/bundleIds?limit=200&filter[identifier]=" + ident)
+              bid = None
+              if st == 200:
+                  for d in body["data"]:
+                      if d["attributes"]["identifier"] == ident:
+                          bid = d["id"]
+              if bid is None:
+                  st, body = call("POST", "/v1/bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": ident, "name": name, "platform": "IOS"}}})
+                  print("register", ident, "->", st, "" if st == 201 else body)
+                  if st != 201:
+                      continue
+                  bid = body["data"]["id"]
+              else:
+                  print("bundle", ident, "already registered")
+              st, body = call("GET", "/v1/bundleIds/%s/bundleIdCapabilities?limit=200" % bid)
+              have = sorted(c["attributes"]["capabilityType"] for c in body["data"]) if st == 200 else []
+              print("  has", ", ".join(have) or "none")
+              for cap in caps:
+                  if cap in have:
+                      continue
+                  attrs = {"capabilityType": cap}
+                  if cap == "APPLE_ID_AUTH":
+                      attrs["settings"] = [{"key": "APPLE_ID_AUTH_APP_CONSENT", "options": [{"key": "PRIMARY_APP_CONSENT"}]}]
+                  st, body = call("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities", "attributes": attrs, "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
+                  print("  enable", cap, "->", st, "" if st == 201 else body)
           PY
           rm -rf "$RUNNER_TEMP/keycheck"
 
