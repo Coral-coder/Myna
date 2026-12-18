@@ -21,6 +21,8 @@ type status struct {
 	Update      string
 	AllowLAN    bool
 	LANAddress  string
+	OmiState    string // the Omi endpoint: where it is reachable, or an error
+	OmiPort     string // "" for 443, else the funnel port actually taken
 	log         []string
 }
 
@@ -44,6 +46,7 @@ func (s *status) logf(format string, args ...any) {
 // view is a copy of the status for rendering.
 type view struct {
 	Version, Setup, Tailnet, LoginURL, TailnetIP, TailnetName, Update, LANAddress string
+	OmiState, OmiPort                                                             string
 	WorkerUp, AllowLAN                                                            bool
 }
 
@@ -56,6 +59,7 @@ func (s *status) snapshot() (view, []string) {
 		Version: s.Version, Setup: s.Setup, WorkerUp: s.WorkerUp, Tailnet: s.Tailnet,
 		LoginURL: s.LoginURL, TailnetIP: s.TailnetIP, TailnetName: s.TailnetName,
 		Update: s.Update, AllowLAN: s.AllowLAN, LANAddress: s.LANAddress,
+		OmiState: s.OmiState, OmiPort: s.OmiPort,
 	}
 	lines := append([]string(nil), s.log...)
 	return copyOf, lines

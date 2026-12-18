@@ -94,7 +94,13 @@ private struct NoteCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(alignment: .top, spacing: 10) {
+                if !note.emoji.isEmpty {
+                    Text(note.emoji)
+                        .font(.system(size: 22))
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(MynaTheme.ink.opacity(0.05)))
+                }
                 Text(note.title)
                     .font(MynaTheme.display(16, weight: .semibold))
                     .foregroundStyle(MynaTheme.ink)
@@ -103,12 +109,16 @@ private struct NoteCard: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(MynaTheme.ink.opacity(0.35))
+                    .padding(.top, 4)
             }
             Text(note.overview.isEmpty ? String(note.transcript.prefix(120)) : note.overview)
                 .font(.system(size: 13, design: .rounded))
                 .foregroundStyle(MynaTheme.ink.opacity(0.6))
                 .lineLimit(3)
             HStack(spacing: 8) {
+                if !note.category.isEmpty {
+                    GlowChip(text: note.category.capitalized, icon: "tag", tint: MynaTheme.gold)
+                }
                 GlowChip(text: note.startedAt.formatted(date: .omitted, time: .shortened), icon: "clock", tint: MynaTheme.mint)
                 if !note.actionItems.isEmpty {
                     GlowChip(text: "\(note.actionItems.count) tasks", icon: "checklist", tint: MynaTheme.cyan)

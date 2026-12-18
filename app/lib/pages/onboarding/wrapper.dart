@@ -1,0 +1,461 @@
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
+import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'dart:async';
+
+import 'package:omi/services/agent_connect/connect_ai_prompt.dart';
+import 'package:omi/services/onboarding_sync_runtime.dart';
+import 'onboarding_step_telemetry.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import 'package:provider/provider.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/home/page.dart';
+import 'package:omi/pages/onboarding/ai_consent_widget.dart';
+import 'package:omi/pages/onboarding/auth.dart';
+import 'package:omi/pages/onboarding/signup_offers.dart';
+import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
+import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
+import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
+import 'package:omi/providers/home_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/utils/analytics/intercom.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
+import 'package:omi/app_globals.dart';
+import 'package:omi/core/app_shell.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/auth/clear_user_state.dart';
+
+class OnboardingWrapper extends StatefulWidget {
+  const OnboardingWrapper({super.key, this.forceAuthPage = false});
+
+  final bool forceAuthPage;
+
+  @visibleForTesting
+  static bool? signupPaywallAnswerForTesting(
+          {required bool shown, required bool purchased, Map<String, dynamic>? plans}) =>
+      _OnboardingWrapperState.signupPaywallAnswer(shown: shown, purchased: purchased, plans: plans);
+
+  /// Debug builds with `--dart-define=OMI_ONBOARDING_RERUN=1` walk onboarding again on a
+  /// signed-in account; startup routing honours it so the reader lands in the wrapper.
+  static bool get rerunForTesting => _OnboardingWrapperState._rerunForTesting;
+
+  @override
+  State<OnboardingWrapper> createState() => _OnboardingWrapperState();
+}
+
+class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTickerProviderStateMixin {
+  static const int kAuthPage = 0;
+  static const int kAiConsentPage = 1;
+
+  static const _debugRerun = String.fromEnvironment('OMI_ONBOARDING_RERUN');
+  static bool get _rerunForTesting => kDebugMode && _debugRerun == '1';
+
+  int? _entryPage;
+  late final AnimationController _backgroundAnimationController;
+  late final Animation<double> _backgroundFadeAnimation;
+  bool _enteringSteps = false;
+
+  ProductAttempt? _onboardingAttempt;
+  bool _finishing = false;
+  bool _signupPaywallShown = false;
+  late final _stepTelemetry = MobileOnboardingStepTelemetry(
+    emit: const TypedEvents().emit,
+    platform: () => switch (Theme.of(context).platform) {
+      TargetPlatform.iOS => OnboardingStepCompletedPlatform.ios,
+      TargetPlatform.android => OnboardingStepCompletedPlatform.android,
+      _ => OnboardingStepCompletedPlatform.other,
+    },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.forceAuthPage && !SharedPreferencesUtil().onboardingCompleted) {
+      _onboardingAttempt = ProductTelemetry.instance.start(
+        ProductJourney.onboarding,
+        surface: ProductSurface.onboarding,
+      );
+    }
+    final signedIn = !widget.forceAuthPage && AuthService.instance.isSignedIn();
+    _entryPage = signedIn ? (SharedPreferencesUtil().aiConsentGiven ? null : kAiConsentPage) : kAuthPage;
+    if (_entryPage case final page?) _stepTelemetry.seed(page);
+
+    // Initialize animation controllers
+    _backgroundAnimationController = AnimationController(duration: const Duration(milliseconds: 500), vsync: this);
+
+    // Initialize animations
+    _backgroundFadeAnimation = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _backgroundAnimationController, curve: Curves.easeInOut));
+
+    // Start initial animations
+    _backgroundAnimationController.forward();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!widget.forceAuthPage && AuthService.instance.isSignedIn()) {
+        if (mounted) {
+          context.read<HomeProvider>().setupHasSpeakerProfile();
+          // The consent gate is checked first and is independent of the
+          // server-side onboardingCompleted flag. This ensures every user
+          // — including someone signing back into a previously-onboarded
+          // account on a fresh install — sees the consent screen at least
+          // once before any AI processing begins.
+          if (!SharedPreferencesUtil().aiConsentGiven) {
+            _showConsent();
+          } else if (SharedPreferencesUtil().onboardingCompleted && !_rerunForTesting) {
+            await _routeHome(context);
+          } else {
+            _enterSteps();
+          }
+        }
+      }
+      // If not signed in, it stays at the Auth page (index 0)
+    });
+  }
+
+  @override
+  void dispose() {
+    _closeEnrollment();
+    _onboardingAttempt?.complete(ProductOutcome.unobserved, failure: ProductFailure.incomplete);
+    _backgroundAnimationController.dispose();
+    super.dispose();
+  }
+
+  void _showConsent() {
+    _lookUpPlacement();
+    if (_entryPage == kAiConsentPage) return;
+    _stepTelemetry.enter(kAiConsentPage);
+    setState(() => _entryPage = kAiConsentPage);
+  }
+
+  void _completeOnboardingTelemetry() {
+    _onboardingAttempt?.complete(ProductOutcome.success);
+    _onboardingAttempt = null;
+  }
+
+  /// A returning account (onboarding already done on the server) goes straight Home. Home asks for
+  /// notifications next to the first daily recap and for location at the first recording, instead
+  /// of a permissions screen before Omi has shown anything.
+  Future<void> _routeHome(BuildContext context) async {
+    if (_entryPage != null) _stepTelemetry.exit();
+    if (context.mounted) {
+      routeToPage(context, const HomePageWrapper(), replace: true);
+    }
+  }
+
+  /// Persists Pocket completion and routes home. A failed save leaves the step open.
+  Future<bool> _finishOnboarding({bool paywallShown = false}) async {
+    if (_finishing) return false;
+    _finishing = true;
+    final saved = await OnboardingSyncRuntime.enqueue(completed: true);
+    _finishing = false;
+    if (!mounted || !context.mounted) return false;
+    if (!saved) {
+      OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      return false;
+    }
+    SharedPreferencesUtil().onboardingCompleted = true;
+    SharedPreferencesUtil().remove('onboarding/resumeStep/${SharedPreferencesUtil().uid}');
+    SignupOffers.clear(SharedPreferencesUtil().uid);
+    // Home offers connecting ChatGPT, Claude or an agent once the first day has some data in it.
+    ConnectAiPrompt.instance.armAfterOnboarding();
+    if (_entryPage != null) _stepTelemetry.exit();
+    _completeOnboardingTelemetry();
+    PlatformManager.instance.analytics.onboardingCompleted();
+    PaintingBinding.instance.imageCache.clear();
+    if (!paywallShown) await _maybeShowOnboardingPaywall();
+    if (!mounted) return true;
+    // Sign-in happened inside onboarding, after the app shell's launch-time fetch, so Home and
+    // Settings (Upgrade row, first-tap trial paywall) would otherwise have no subscription.
+    unawaited(context.read<UsageProvider>().fetchSubscription());
+    routeToPage(context, const HomePageWrapper(), replace: true);
+    return true;
+  }
+
+  /// The experiment's end-of-onboarding placement: only arms whose payload asks for it, never
+  /// control, and never when subscription UI is hidden (the router checks that). The `trial` arm
+  /// has its placement right after sign-up instead ([_maybeShowSignupPaywall]).
+  Future<void> _maybeShowOnboardingPaywall() async {
+    final config = PaywallExperiment.current;
+    if (!mounted || config.isControl || !config.onboardingPaywall) return;
+    if (config.variant == PaywallVariant.trial) return;
+    await PaywallRouter.openVariant(context, source: 'onboarding', config: config);
+  }
+
+  /// The `trial` arm's placement: once per onboarding run, right after sign-up and consent, before
+  /// the first step. Dismissing it (close button) just continues onboarding; a relaunch after that
+  /// resumes at the reader's step ([SignupOffers]).
+  /// [placement] is the arm of a run enrolled in the placement experiment ([_placement]), and null
+  /// for every other run, which gets the shipped sequence unchanged.
+  bool _signupPaywallPurchased = false;
+
+  Future<void> _maybeShowSignupPaywall({String? placement}) async {
+    if (_signupPaywallShown) return;
+    final config = PaywallExperiment.current;
+    if (!mounted || config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
+    _signupPaywallShown = true;
+    final uid = SharedPreferencesUtil().uid;
+    _signupPaywallPurchased = await SignupOffers.paywall(uid, () async {
+      // The router needs the subscription (trial eligibility) that sign-in only started fetching.
+      // After Connect it was just read again ([_showOffersAfterConnect]).
+      final usage = context.read<UsageProvider>();
+      if (placement != SignupOffers.afterConnect && usage.subscription == null) await usage.fetchSubscription();
+      if (!mounted) return null;
+      bool purchased = false;
+      if (placement == null) {
+        final shown = await PaywallRouter.openVariant(
+          context,
+          source: 'onboarding',
+          config: config,
+          onResult: (result) => purchased = result == true,
+        );
+        return signupPaywallAnswer(shown: shown, purchased: purchased, plans: usage.availablePlans);
+      }
+      bool offered = false;
+      final shown = await PaywallRouter.openVariant(
+        context,
+        source: 'onboarding',
+        config: config,
+        firstPresentation: () => SignupOffers.claimPaywallPresentation(uid, placement),
+        onOfferPresented: () => offered = true,
+        onResult: (result) => purchased = result == true,
+      );
+      return enrolledPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
+    });
+  }
+
+  /// What the sign-up paywall's return counts as: bought, closed, or null (not stored) when no page
+  /// was shown or the page could not load the plans and so offered nothing.
+  static bool? signupPaywallAnswer({required bool shown, required bool purchased, Map<String, dynamic>? plans}) {
+    if (!shown) return null;
+    if (purchased) return true;
+    return PaywallOffer.fromCatalog(plans) == null ? null : false;
+  }
+
+  /// The same for a run enrolled in the placement experiment, in either arm. [offered] comes from
+  /// the page itself: it rendered an offer the reader could buy from the provider that sells on
+  /// this build (Stripe's catalog or Google Play's offers), never the other one's.
+  static bool? enrolledPaywallAnswer({required bool shown, required bool purchased, required bool offered}) {
+    if (!shown) return null;
+    if (purchased) return true;
+    return offered ? false : null;
+  }
+
+  /// The 30-day downsell, once, after the paywall was closed without a purchase.
+  Future<void> _showDownsell({String? placement}) {
+    final uid = SharedPreferencesUtil().uid;
+    return SignupOffers.upsell(uid, () async {
+      // The one-time new-owner price takes the downsell's slot when the server offers it; otherwise the
+      // 30-day trial runs as before. Never both: one offer after the paywall closes.
+      final newOwner = await NewOwnerCloseOffer.showAfterClose(context, source: 'onboarding');
+      if (newOwner != null || !mounted) return newOwner;
+      return TrialUpsellSheet.show(
+        context,
+        source: 'onboarding',
+        firstPresentation: placement == null ? null : () => SignupOffers.claimUpsellPresentation(uid),
+      );
+    });
+  }
+
+  /// The after-Connect order: the same paywall, then the same 30-day downsell when it was closed
+  /// without a purchase. Runs when the reader leaves Connect and, after a relaunch past Connect,
+  /// before the step that follows it. The plan may have changed since sign-up (another device, a
+  /// code, Google Play), so only a fresh, successful read may offer a trial; a failed or slow read
+  /// offers nothing and stores nothing, and the next launch tries again.
+  static const _planReadWait = Duration(seconds: 4);
+
+  Future<void> _showOffersAfterConnect() async {
+    final uid = SharedPreferencesUtil().uid;
+    if (SignupOffers.settled(uid)) return;
+    final usage = context.read<UsageProvider>();
+    try {
+      await usage.fetchSubscription(fresh: true).timeout(_planReadWait);
+    } on TimeoutException {
+      return;
+    }
+    if (!mounted || usage.subscriptionReadFailed || usage.subscription == null) return;
+    await _maybeShowSignupPaywall(placement: SignupOffers.afterConnect);
+    if (!mounted) return;
+    if (_signupPaywallShown && !_signupPaywallPurchased) await _showDownsell(placement: SignupOffers.afterConnect);
+  }
+
+  Object? _enrollmentWindow;
+
+  /// Starts the enrollment lookup for a run that has no arm yet. Off the path to the first step:
+  /// the reader is on the consent screen and nothing waits for the answer. Never runs in a build
+  /// without [OnboardingTrialPaywallPlacement.enrollmentEnabled].
+  void _lookUpPlacement() {
+    if (!OnboardingTrialPaywallPlacement.enrollmentEnabled || _enrollmentWindow != null) return;
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
+    final uid = SharedPreferencesUtil().uid;
+    if (SharedPreferencesUtil().onboardingCompleted || !SignupOffers.undecided(uid)) return;
+    _enrollmentWindow = OnboardingTrialPaywallPlacement.lookUp(uid, assign: SignupOffers.assign);
+  }
+
+  /// The reader agreed, or left the consent screen: an answer that arrives from here on assigns
+  /// nothing, and a lookup still waiting for the identity stops listening.
+  void _closeEnrollment() {
+    OnboardingTrialPaywallPlacement.close(_enrollmentWindow);
+    _enrollmentWindow = null;
+  }
+
+  /// The arm of a run enrolled in the placement experiment, or null: every run in a build without
+  /// [OnboardingTrialPaywallPlacement.enrollmentEnabled], and every run no active rule enrolled.
+  /// Read from what is stored, with no wait. Only the `trial` arm has a sign-up paywall to move.
+  String? _placement() {
+    if (!OnboardingTrialPaywallPlacement.enrollmentEnabled) return null;
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return null;
+    final uid = SharedPreferencesUtil().uid;
+    final placement = SignupOffers.assignedPlacement(uid);
+    if (placement != null) OnboardingTrialPaywallPlacement.recordExposure(uid, placement);
+    return placement;
+  }
+
+  /// Pocket owns first-run onboarding after sign-in and consent.
+  Future<void> _enterSteps() async {
+    if (_enteringSteps) return;
+    if (_entryPage != null) _stepTelemetry.exit();
+    setState(() => _enteringSteps = true);
+    try {
+      _closeEnrollment();
+      final placement = _placement();
+      final afterConnect = placement == SignupOffers.afterConnect;
+      if (!afterConnect) {
+        await _maybeShowSignupPaywall(placement: placement);
+        if (!mounted) return;
+        if (_signupPaywallShown && !_signupPaywallPurchased) {
+          await _showDownsell(placement: placement);
+          if (!mounted) return;
+        }
+      } else if (PocketOnboardingFlow.resumesPastPairing(SharedPreferencesUtil().uid)) {
+        // A relaunch past Connect: the offer the reader has not answered yet comes before the step.
+        await _showOffersAfterConnect();
+        if (!mounted) return;
+      }
+      await routeToPage(
+        context,
+        PocketOnboardingFlow(
+          onComplete: ({required bool paywallShown}) =>
+              _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown),
+          afterPairing: afterConnect ? _showOffersAfterConnect : null,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _enteringSteps = false);
+    }
+  }
+
+  /// "Use a Different Account" on the consent step: sign out and start again from the beginning.
+  Future<void> _useDifferentAccount() async {
+    _closeEnrollment();
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final rootContext = globalNavigatorKey.currentContext;
+    if (rootContext != null && rootContext.mounted) await clearAllUserState(rootContext);
+    await SharedPreferencesUtil().clear();
+    await AuthService.instance.signOut();
+    navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
+  }
+
+  Widget _background() {
+    final media = MediaQuery.of(context);
+    return FadeTransition(
+      opacity: _backgroundFadeAnimation,
+      child: Container(
+        height: media.size.height,
+        decoration: BoxDecoration(
+          image: DecorationImage(
+            image: ResizeImage(
+              AssetImage(Assets.images.onboardingBg2.path),
+              width: (media.size.width * media.devicePixelRatio).round(),
+              height: (media.size.height * media.devicePixelRatio).round(),
+            ),
+            fit: BoxFit.cover,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _entryPage;
+    final pages = <Widget>[
+      AuthComponent(
+        onSignIn: () async {
+          if (!mounted) return;
+          final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
+          if (!context.mounted) return;
+          if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) {
+            Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
+            return;
+          }
+          PlatformManager.instance.analytics.onboardingStepCompleted('Auth');
+          context.read<HomeProvider>().setupHasSpeakerProfile();
+          // Refresh subscription on sign-in: AppShell only fetches it on mount,
+          // so an in-session re-login would otherwise leave it null until the
+          // Plan & Usage page is opened (missing Pro badge).
+          context.read<UsageProvider>().fetchSubscription();
+          IntercomManager.instance.loginIdentifiedUser(SharedPreferencesUtil().uid);
+          // Consent is checked first regardless of server-side onboarding
+          // state so a returning user signing in on a fresh install still
+          // sees the consent screen before any AI processing begins.
+          if (!SharedPreferencesUtil().aiConsentGiven) {
+            _showConsent();
+          } else if (SharedPreferencesUtil().onboardingCompleted) {
+            await _routeHome(context);
+          } else {
+            _enterSteps();
+          }
+        },
+      ),
+      AiConsentWidget(
+        onAgree: () async {
+          if (!mounted) return;
+          SharedPreferencesUtil().aiConsentGiven = true;
+          PlatformManager.instance.analytics.onboardingStepCompleted('AI Consent');
+          // If the server says this user already completed onboarding, jump
+          // straight to home — their first-time onboarding ran in a previous
+          // session and we don't want to re-run it.
+          if (SharedPreferencesUtil().onboardingCompleted) {
+            await _routeHome(context);
+          } else {
+            _enterSteps();
+          }
+        },
+        onUseDifferentAccount: _useDifferentAccount,
+      ),
+    ];
+    return GestureDetector(
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Scaffold(
+        backgroundColor: OmiColors.surface0,
+        body: Stack(
+          children: [
+            _background(),
+            OnboardingStepLayout(
+              reserveHeader: false,
+              child: _enteringSteps || page == null ? const SizedBox.shrink() : pages[page],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
