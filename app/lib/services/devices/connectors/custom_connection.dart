@@ -36,7 +36,7 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     await super.connect(onConnectionStateChanged: onConnectionStateChanged);
     await Future.delayed(const Duration(seconds: 1));
 
-    // A saved-device reconnect calls connect() again on this same object, and
+    // A saved-pendant reconnect calls connect() again on this same object, and
     // the transport keeps its characteristic streams across a link drop. Drop
     // the previous session's listeners so each notification is handled once.
     await _controlSub?.cancel();

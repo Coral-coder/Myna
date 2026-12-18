@@ -1,33 +1,32 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:omi/env/physical_qualification.dart';
 import 'package:flutter/material.dart';
 
-import 'package:intercom_flutter/intercom_flutter.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
 import 'package:omi/utils/debug_log_manager.dart';
-import 'package:omi/utils/debugging/crash_reporter.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// Sends errors the logger sees to Myna's on-phone crash log.
-class CrashReportTalkerObserver extends TalkerObserver {
-  CrashReportTalkerObserver();
+class CrashlyticsTalkerObserver extends TalkerObserver {
+  CrashlyticsTalkerObserver();
 
   @override
   void onError(err) {
     if (PhysicalQualification.enabled) return;
-    CrashReporter.instance.reportNonFatal(err.error ?? err.message ?? err, err.stackTrace ?? StackTrace.current);
+    FirebaseCrashlytics.instance.recordError(err.error, err.stackTrace, reason: err.message);
   }
 
   @override
   void onException(err) {
     if (PhysicalQualification.enabled) return;
-    CrashReporter.instance.reportNonFatal(err.exception ?? err.message ?? err, err.stackTrace ?? StackTrace.current);
+    FirebaseCrashlytics.instance.recordError(err.exception, err.stackTrace, reason: err.message);
   }
 }
 
 class Logger {
-  final crashReportTalkerObserver = CrashReportTalkerObserver();
-  late final talker = TalkerFlutter.init(observer: crashReportTalkerObserver);
+  final crashlyticsTalkerObserver = CrashlyticsTalkerObserver();
+  late final talker = TalkerFlutter.init(observer: crashlyticsTalkerObserver);
 
   Logger._();
 
@@ -87,7 +86,7 @@ class LoggerSnackbar extends StatelessWidget {
           icon: const Icon(Icons.share, color: Colors.white),
           onPressed: () async {
             // TODO: Have a custom form which can be prefilled with the error stack trace instead of opening the Gleap Homepage
-            await Intercom.instance.displayMessenger();
+            await openSupportMessenger(context);
           },
         ),
       ),

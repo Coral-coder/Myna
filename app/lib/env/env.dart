@@ -7,8 +7,15 @@ import 'environment_profile.dart';
 abstract class Env {
   static const productionApiBaseUrl = 'https://api.omi.me/';
   static const _apiBaseUrlFromDefine = String.fromEnvironment('OMI_API_BASE_URL');
-  // Not final: start-up runs again after the first-launch server setup.
-  static late EnvFields _instance;
+  static const firebaseAuthEmulatorHost = String.fromEnvironment(
+    'OMI_FIREBASE_AUTH_EMULATOR_HOST',
+    defaultValue: '127.0.0.1',
+  );
+  static const _firebaseAuthEmulatorPort = String.fromEnvironment(
+    'OMI_FIREBASE_AUTH_EMULATOR_PORT',
+    defaultValue: '9099',
+  );
+  static late final EnvFields _instance;
   static String? _apiBaseUrlOverride;
   static bool isTestFlight = false;
 
@@ -40,15 +47,19 @@ abstract class Env {
     _disarmDebugJourneyCredentialTrust();
   }
 
-  static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;
-
-  /// Whether this build was given a server address at build time (OMI_API_BASE_URL
-  /// or API_BASE_URL in .env). Myna has no default server otherwise.
-  static bool get hasBuildTimeApiBaseUrl {
-    if (_apiBaseUrlFromDefine.isNotEmpty) return true;
-    final configured = _instance.apiBaseUrl;
-    return configured != null && configured.trim().isNotEmpty;
+  /// The custody journal can send bearer credentials only to this build's
+  /// fixed authority. A local development phone must use its own Auth emulator.
+  static bool journalAuthority(String? base) {
+    if (base == null || hasApiBaseUrlOverride) return false;
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment || uri.path != '/') return false;
+    if (kLocalDevProfileBuild && F.env != Environment.prod) {
+      return base == _apiBaseUrlFromDefine && uri.host == firebaseAuthEmulatorHost && _isLocalDevelopmentApi(base);
+    }
+    return base == profile.defaultApiBaseUrl && uri.scheme == 'https';
   }
+
+  static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;
 
   static void clearApiBaseUrlOverride() {
     _apiBaseUrlOverride = null;
@@ -137,6 +148,8 @@ abstract class Env {
     return profile.defaultApiBaseUrl;
   }
 
+  static int get firebaseAuthEmulatorPort => int.tryParse(_firebaseAuthEmulatorPort) ?? 9099;
+
   static String get authCallbackScheme => profile.authCallbackScheme;
 
   static String get authRedirectUri => '$authCallbackScheme://auth/callback';
@@ -159,6 +172,16 @@ abstract class Env {
     }
     if (productionFlavor && profile == AppEnvironmentProfile.localDev) {
       throw StateError('The prod flavor cannot use the local_dev profile.');
+    }
+  }
+
+  static void validateFirebaseProject({required String projectId, AppEnvironmentProfile? configuredProfile}) {
+    final effectiveProfile = configuredProfile ?? profile;
+    if (projectId != effectiveProfile.firebaseProjectId) {
+      throw StateError(
+        'Mobile profile ${effectiveProfile.name} requires Firebase project ${effectiveProfile.firebaseProjectId}, '
+        'but the app was initialized with $projectId.',
+      );
     }
   }
 
@@ -191,16 +214,6 @@ abstract class Env {
       final uri = Uri.tryParse(normalized);
       if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
         throw StateError('Profile local_prod requires a valid http(s) API endpoint.');
-      }
-      return;
-    }
-
-    if (effectiveProfile == AppEnvironmentProfile.production) {
-      // Myna: no built-in server. Empty means the app asks for one at launch.
-      if (normalized.isEmpty) return;
-      final uri = Uri.tryParse(normalized);
-      if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
-        throw StateError('API_BASE_URL must be an http(s) address of your Myna server.');
       }
       return;
     }
@@ -253,6 +266,20 @@ abstract class Env {
   static String? get intercomIOSApiKey => _instance.intercomIOSApiKey;
 
   static String? get intercomAndroidApiKey => _instance.intercomAndroidApiKey;
+
+  /// Klaviyo public API key (Site ID) for production mobile push.
+  /// Ships on by default for the prod flavor; override or pass an empty value
+  /// via `--dart-define=OMI_KLAVIYO_PUBLIC_API_KEY=` as a kill switch.
+  static const _klaviyoPublicApiKeyFromDefine = String.fromEnvironment(
+    'OMI_KLAVIYO_PUBLIC_API_KEY',
+    defaultValue: 'UF3yF8',
+  );
+
+  static String? get klaviyoPublicApiKey {
+    if (F.env != Environment.prod) return null;
+    final key = _klaviyoPublicApiKeyFromDefine.trim();
+    return key.isEmpty ? null : key;
+  }
 
   static String? get googleClientId => _instance.googleClientId;
 

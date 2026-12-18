@@ -207,11 +207,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         _bluetoothPermissionNeedsSettings = permissionStatusIsPermanentDenial(bleStatus);
         updateBluetoothPermission(bleStatus.isGranted);
       } else {
-        PermissionStatus bleScanStatus = await Permission.bluetoothScan.request();
-        PermissionStatus bleConnectStatus = await Permission.bluetoothConnect.request();
-        _bluetoothPermissionNeedsSettings =
-            permissionStatusIsPermanentDenial(bleScanStatus) || permissionStatusIsPermanentDenial(bleConnectStatus);
-        updateBluetoothPermission(bleConnectStatus.isGranted && bleScanStatus.isGranted);
+        final nearby = await requestNearbyDevicesPermission();
+        _bluetoothPermissionNeedsSettings = nearby.needsSettings;
+        updateBluetoothPermission(nearby.granted);
         // Android 11 and below require location permission for BLE scanning
         if (PlatformService.isAndroid) {
           final deviceInfo = await DeviceInfoPlugin().androidInfo;
@@ -426,23 +424,11 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
           !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
       if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
-      // Adding a second device: it becomes the active one and the first is let go, as a switch
-      // in My Devices does. The first stays saved, and comes back if this connect fails.
-      final fallback = await deviceProvider?.prepareToAddDevice(device);
-      final DeviceConnection? connection;
-      try {
-        connection =
-            await ServiceManager.instance().device.ensureConnection(device.id, force: true, cancelled: cancelled);
-        if (connection == null || connection.status != DeviceConnectionState.connected) {
-          throw StateError('Device initialization did not complete');
-        }
-      } catch (_) {
-        if (fallback != null) unawaited(deviceProvider?.switchToDevice(fallback));
-        rethrow;
-      }
-      if (cancelled()) {
-        if (fallback != null) unawaited(deviceProvider?.switchToDevice(fallback));
-        return _logConnectStep(device.id, 'cancelled');
+      final connection =
+          await ServiceManager.instance().device.ensureConnection(device.id, force: true, cancelled: cancelled);
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
+      if (connection == null || connection.status != DeviceConnectionState.connected) {
+        throw StateError('Device initialization did not complete');
       }
       Logger.debug('Connected to device: ${device.name}');
       _logConnectStep(device.id, 'link_ready');
@@ -653,16 +639,6 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
 
     _armInstructionsTimer(epoch, scanStarted: true);
 
-    if (SharedPreferencesUtil().btDevice.id.isNotEmpty) {
-      // A device is already saved: list the others too, so another can be added without
-      // disconnecting this one first.
-      if (isConnected) {
-        isConnected = false;
-        notifyListeners();
-      }
-      deviceProvider?.startAddDeviceScanning();
-      return;
-    }
     await deviceProvider?.initiateConnection("Onboarding");
   }
 

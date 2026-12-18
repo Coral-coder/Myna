@@ -28,7 +28,7 @@
 		<string>com.omi.recording-sync.refresh</string>
 		<string>com.omi.on-device.processing</string>
 		<string>daily-summary</string>
-		<string>com.lightwave.myna.daily-summary</string>
+		<string>com.friend-app-with-wearable.ios12.daily-summary</string>
 		<string>dev.flutter.background.refresh</string>
 		<string>com.pravera.flutter_foreground_task.refresh</string>
 	</array>
@@ -140,13 +140,13 @@
 	<array>
 		<dict>
 			<key>INAlternativeAppName</key>
-			<string>Myna AI</string>
+			<string>Omi AI</string>
 			<key>INAlternativeAppNamePronunciationHint</key>
-			<string>my na A I</string>
+			<string>oh me A I</string>
 		</dict>
 		<dict>
 			<key>INAlternativeAppName</key>
-			<string>Myna app</string>
+			<string>Omi app</string>
 		</dict>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -178,10 +178,33 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>Bluetooth</string>
+	</array>
+	<key>NSAccessorySetupBluetoothServices</key>
+	<array>
+		<string>19B10000-E8F2-537E-4F6C-D104768A1214</string>
+		<string>632DE001-604C-446B-A80F-7963E950F3FB</string>
+		<string>1910</string>
+		<string>00001910-0000-1000-8000-00805F9B34FB</string>
+		<string>03D5D5C4-A86C-11EE-9D89-8F2089A49E7E</string>
+		<string>4FAFC201-1FB5-459E-8FCC-C5C9C331914B</string>
+		<string>1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA</string>
+	</array>
+	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
+	<array>
+		<string>005D</string>
+		<string>FFFF</string>
+	</array>
+	<key>NSAccessorySetupBluetoothNames</key>
+	<array>
+		<string>Pendant</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Myna uses Bluetooth to connect to your wearable (Omi, Bee and others) and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
+	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Myna uses Bluetooth to connect to your wearable (Omi, Bee and others) and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
+	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Access most functions for calendar viewing and editing.</string>
 	<key>NSCalendarsUsageDescription</key>
@@ -191,9 +214,9 @@
 	<key>NSContactsUsageDescription</key>
 	<string>Access contacts for event attendee editing and to share conversation summaries via SMS.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Myna reads your steps, walking and running distance, active energy, heart rate, sleep, and workouts from Apple Health so you can ask about your fitness, sleep, and activity in Myna Chat. Myna never writes to Apple Health.</string>
+	<string>Omi reads your steps, walking and running distance, active energy, heart rate, sleep, and workouts from Apple Health so you can ask about your fitness, sleep, and activity in Omi Chat. Omi never writes to Apple Health.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Myna does not write any data to Apple Health. This string is only present because iOS requires it when the HealthKit framework is linked.</string>
+	<string>Omi does not write any data to Apple Health. This string is only present because iOS requires it when the HealthKit framework is linked.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>When creating your memories, we use your location for determining where they were created.</string>
 	<key>NSLocationUsageDescription</key>
@@ -201,13 +224,13 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>When creating your memories, we use your location for determining where they were created.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Myna uses your microphone when you choose to record a conversation, dictate a message, use voice commands, or include audio in a bug report.</string>
+	<string>Omi uses your microphone when you choose to record a conversation, dictate a message, use voice commands, or include audio in a bug report.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>We need access to your photo library to allow you to upload and share photos through Instabug.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>We need access to your reminders to export action items from Myna conversations.</string>
+	<string>We need access to your reminders to export action items from Omi conversations.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>We need access to your reminders to export action items from Myna conversations.</string>
+	<string>We need access to your reminders to export action items from Omi conversations.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>We use speech recognition to convert your speech to text for processing on your device.</string>
 	<key>NSSupportsLiveActivities</key>
@@ -237,7 +260,7 @@
 	<key>UIRequiresFullScreen</key>
 	<true/>
 	<key>UIStatusBarHidden</key>
-	<true/>
+	<false/>
 	<key>UISupportedExternalAccessoryProtocols</key>
 	<array>
 		<string>com.meta.ar.wearable</string>

@@ -1,4 +1,3 @@
-import 'package:omi/myna/myna_features.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/l10n/app_localizations.dart';
 
@@ -32,6 +31,9 @@ enum SettingsDestination {
   voice,
   voiceProfile,
   people,
+
+  /// What Omi changed on its own and its processing history.
+  activityLog,
   deleteAccount,
   transcription,
   conversationDisplay,
@@ -45,6 +47,10 @@ enum SettingsDestination {
 
   /// Opens the web developer home (agent setup prompts, MCP and Developer API keys).
   connectAgent,
+  getOmiForMac,
+
+  /// Opens the Intercom messenger: a support conversation that carries the signed-in user.
+  contactSupport,
   feedback,
   helpCenter,
   whatsNew,
@@ -59,6 +65,7 @@ class SettingsSearchScope {
     required this.supportLinks,
     required this.android,
     this.rememberedDevice = false,
+    this.supportChat = false,
   });
 
   /// The Device row is shown only while a device is connected.
@@ -70,6 +77,9 @@ class SettingsSearchScope {
 
   /// Feedback and Help Center are shown only where Intercom is supported.
   final bool supportLinks;
+
+  /// Contact Support is shown only where the Intercom messenger is configured and can open.
+  final bool supportChat;
 
   /// Background Mode is an Android-only row.
   final bool android;
@@ -113,6 +123,7 @@ const _developer = 'lib/pages/settings/developer.dart';
 bool _whenDeviceConnected(SettingsSearchScope s) => s.deviceConnected;
 bool _whenDeviceConnectedOrRemembered(SettingsSearchScope s) => s.deviceConnected || s.rememberedDevice;
 bool _whenSupportLinks(SettingsSearchScope s) => s.supportLinks;
+bool _whenSupportChat(SettingsSearchScope s) => s.supportChat;
 bool _whenAndroid(SettingsSearchScope s) => s.android;
 
 /// Every searchable Settings row, in the order Settings shows them: the sheet's rows, each group
@@ -123,8 +134,10 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   // The Account row was called Profile until 2026-09; people still search for it by that name.
   SettingsSearchEntry('account', (l) => l.account, SettingsDestination.profile, _drawer, aliases: (l) => [l.profile]),
   SettingsSearchEntry('name', (l) => l.name, SettingsDestination.profile, _account),
+  SettingsSearchEntry('email', (l) => l.email, SettingsDestination.profile, _account),
   SettingsSearchEntry('userId', (l) => l.userId, SettingsDestination.profile, _account),
   SettingsSearchEntry('signOut', (l) => l.signOut, SettingsDestination.signOut, _account),
+  SettingsSearchEntry('deleteAccountTitle', (l) => l.deleteAccountTitle, SettingsDestination.deleteAccount, _account),
 
   // Plan, referrals (on the sheet)
   SettingsSearchEntry('planAndUsage', (l) => l.planAndUsage, SettingsDestination.planAndUsage, _drawer),
@@ -136,11 +149,11 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     'deviceSettings',
     (l) => l.deviceSettings,
     SettingsDestination.device,
-    _groups,
+    _device,
     visible: _whenDeviceConnectedOrRemembered,
   ),
-  SettingsSearchEntry('offlineSync', (l) => l.offlineSync, SettingsDestination.offlineSync, _groups),
-  SettingsSearchEntry('phoneCalls', (l) => l.phoneCalls, SettingsDestination.phoneCalls, _groups,
+  SettingsSearchEntry('offlineSync', (l) => l.offlineSync, SettingsDestination.offlineSync, _device),
+  SettingsSearchEntry('phoneCalls', (l) => l.phoneCalls, SettingsDestination.phoneCalls, _device,
       visible: (_) => PhoneCallsFeature.visible),
   SettingsSearchEntry('permissions', (l) => l.permissions, SettingsDestination.permissions, _groups),
   SettingsSearchEntry('device', (l) => l.device, SettingsDestination.deviceGroup, _drawer),
@@ -218,10 +231,17 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   SettingsSearchEntry('whatsNew', (l) => l.whatsNew, SettingsDestination.whatsNew, _groups),
   SettingsSearchEntry('helpAndAbout', (l) => l.helpAndAbout, SettingsDestination.helpGroup, _drawer),
 
-  // Feedback (on the sheet, where Intercom is supported)
+  // Contact Support (where Intercom is configured) and Feedback (where it is supported), on the sheet
   SettingsSearchEntry(
-    'feedbackBug',
-    (l) => l.feedbackBug,
+    'contactSupportAction',
+    (l) => l.contactSupportAction,
+    SettingsDestination.contactSupport,
+    _drawer,
+    visible: _whenSupportChat,
+  ),
+  SettingsSearchEntry(
+    'suggestFeature',
+    (l) => l.suggestFeature,
     SettingsDestination.feedback,
     _drawer,
     visible: _whenSupportLinks,
@@ -230,6 +250,7 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   // Memories and Goals (on the sheet)
   SettingsSearchEntry('memories', (l) => l.memories, SettingsDestination.memories, _drawer),
   SettingsSearchEntry('goals', (l) => l.goals, SettingsDestination.goals, _drawer),
+  SettingsSearchEntry('activityLogTitle', (l) => l.activityLogTitle, SettingsDestination.activityLog, _drawer),
 
   // Developer Settings (opens the page directly)
   SettingsSearchEntry('developerSettings', (l) => l.developerSettings, SettingsDestination.developer, _drawer),
@@ -242,6 +263,7 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     _drawer,
     aliases: (l) => [l.mcp, l.mcpServer, l.developerApi, l.claudeCode],
   ),
+  SettingsSearchEntry('getOmiForMac', (l) => l.getOmiForMac, SettingsDestination.getOmiForMac, _drawer),
 
   // Notifications
   SettingsSearchEntry(
@@ -320,27 +342,6 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
 
 /// The entries whose rows are on screen for [scope] and whose title contains [query]
 /// (case-insensitive). An empty query matches nothing.
-/// Destinations whose screens need routes the Myna Server doesn't have. Their
-/// rows are hidden, so search leaves them out too.
-bool mynaShowsDestination(SettingsDestination destination) => switch (destination) {
-      SettingsDestination.planAndUsage ||
-      SettingsDestination.upgrade ||
-      SettingsDestination.referral =>
-        MynaFeatures.billing,
-      SettingsDestination.integrations || SettingsDestination.taskIntegrations || SettingsDestination.creatorPayouts =>
-        MynaFeatures.apps,
-      SettingsDestination.connectAgent => MynaFeatures.developerApi,
-      SettingsDestination.goals => MynaFeatures.goals,
-      SettingsDestination.people => MynaFeatures.people,
-      SettingsDestination.voiceProfile => MynaFeatures.speechProfile,
-      SettingsDestination.customVocabulary || SettingsDestination.dataPrivacy => MynaFeatures.serverSettings,
-      SettingsDestination.deleteAccount || SettingsDestination.exportData || SettingsDestination.importData =>
-        MynaFeatures.accountData,
-      SettingsDestination.feedback || SettingsDestination.helpCenter || SettingsDestination.whatsNew =>
-        MynaFeatures.omiSupport,
-      _ => true,
-    };
-
 List<SettingsSearchEntry> searchSettings(AppLocalizations l10n, String query, SettingsSearchScope scope) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return const [];
@@ -348,7 +349,6 @@ List<SettingsSearchEntry> searchSettings(AppLocalizations l10n, String query, Se
   final results = <SettingsSearchEntry>[];
   for (final entry in settingsSearchEntries) {
     if (entry.visible != null && !entry.visible!(scope)) continue;
-    if (!mynaShowsDestination(entry.destination)) continue;
     final title = entry.title(l10n);
     final aliases = entry.aliases?.call(l10n) ?? const <String>[];
     if (!title.toLowerCase().contains(q) && !aliases.any((a) => a.toLowerCase().contains(q))) continue;

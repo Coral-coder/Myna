@@ -1,8 +1,7 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:omi/myna/myna_pairing.dart';
-import 'package:omi/myna/myna_session.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
@@ -25,7 +24,7 @@ Future<void> runOnDeviceBackground({required Future<void> Function() initialize}
   const channel = MethodChannel('com.omi/on_device');
   OnDeviceRunner? runner;
   OnDeviceTranscriptionController? controller;
-  StreamSubscription<MynaUser?>? auth;
+  StreamSubscription<User?>? auth;
   var succeeded = false;
   try {
     if (await channel.invokeMethod<bool>('shouldStopBackground') == true) return;
@@ -33,7 +32,7 @@ Future<void> runOnDeviceBackground({required Future<void> Function() initialize}
     await SharedPreferencesUtil.init();
     final prefs = SharedPreferencesUtil();
     final uid = prefs.uid;
-    if (!prefs.getBool('onDeviceOverflowConfigured') || uid.isEmpty || MynaSession.currentUid != uid) {
+    if (!prefs.getBool('onDeviceOverflowConfigured') || uid.isEmpty || FirebaseAuth.instance.currentUser?.uid != uid) {
       return;
     }
     final sync = LocalWalSyncImpl(_WorkerListener());
@@ -47,7 +46,7 @@ Future<void> runOnDeviceBackground({required Future<void> Function() initialize}
     channel.setMethodCallHandler((call) async {
       if (call.method == 'backgroundExpired') await runner?.cancel();
     });
-    auth = MynaSession.userChanges().listen((user) {
+    auth = FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user?.uid != uid) {
         sync.clearUserData();
         unawaited(runner?.cancel());

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -75,6 +74,29 @@ void main() {
               }),
               200));
       expect((result as ApiSuccess<int>).truncated, coverage != 'complete');
+    });
+  }
+  for (final status in [404, 409, 200]) {
+    test('label corrections opt out of training and never fall back to bulk: $status', () async {
+      final requests = <ApiRequest>[];
+      final result = await correctRecordingLabels(
+          'c1',
+          [
+            {
+              'conversation_id': 'c1',
+              'segment_ids': ['a']
+            }
+          ],
+          personId: 'maya',
+          wholeRecording: false,
+          episodeId: 'old', send: (request) async {
+        requests.add(request);
+        return http.Response(
+            status == 200 ? '{"enabled":false}' : '{"detail":"recording_speaker_rename_disabled"}', status);
+      });
+      expect(result, isA<ApiFailure<int>>());
+      expect(requests.single.url, endsWith('/conversations/c1/recording-speakers'));
+      expect(jsonDecode(requests.single.body)['use_for_speech_training'], isFalse);
     });
   }
   for (final status in [404, 409, 200]) {
@@ -200,56 +222,34 @@ void main() {
         throwsA(isA<PartialSpeakerAssignmentException>()
             .having((e) => e.succeeded, 'succeeded', {'c1'}).having((e) => e.failed, 'failed', {'c2'})));
   });
-
-  group('label saves ride out a dropped connection', () {
-    setUp(() => speakerSaveRetryDelays = const [Duration.zero, Duration.zero]);
-    tearDown(() => speakerSaveRetryDelays = const [Duration(seconds: 1), Duration(seconds: 3)]);
-    final selections = [
-      {
-        'conversation_id': 'c1',
-        'segment_ids': ['a']
-      }
-    ];
-    final landed = jsonEncode({
-      'enabled': true,
-      'applied_count': 1,
-      'conversations': [
-        {'conversation_id': 'c1', 'applied_count': 1}
-      ],
-      'coverage': 'complete',
-    });
-
-    test('a busy or unreachable server is tried again and the label lands', () async {
-      var tries = 0;
-      final result = await assignRecordingSpeakers('c1', selections, personId: 'maya', wholeRecording: false,
-          send: (_) async {
-        tries++;
-        if (tries == 1) throw const SocketException('dropped');
-        if (tries == 2) return http.Response('{}', 503);
-        return http.Response(landed, 200);
+  for (final tapped in [true, false]) {
+    test('the request carries the tapped line only when given: $tapped', () async {
+      final requests = <ApiRequest>[];
+      await correctRecordingLabels(
+          'c1',
+          [
+            {
+              'conversation_id': 'c2',
+              'segment_ids': ['a', 'b']
+            }
+          ],
+          personId: 'maya',
+          wholeRecording: true,
+          tappedLine: tapped ? {'conversation_id': 'c2', 'segment_id': 'b'} : null, send: (request) async {
+        requests.add(request);
+        return http.Response(
+            jsonEncode({
+              'coverage': 'complete',
+              'applied_count': 2,
+              'conversations': [
+                {'conversation_id': 'c2', 'applied_count': 2}
+              ],
+            }),
+            200);
       });
-      expect(result, isA<ApiSuccess<int>>());
-      expect(tries, 3);
-      expect(lastSpeakerSaveProblem, isNull);
+      final body = jsonDecode(requests.single.body) as Map<String, dynamic>;
+      expect(body['tapped_line'], tapped ? {'conversation_id': 'c2', 'segment_id': 'b'} : null);
+      expect(body.containsKey('tapped_line'), tapped);
     });
-
-    test('a refusal is not retried and is not called a connection problem', () async {
-      var tries = 0;
-      final result = await assignRecordingSpeakers('c1', selections, personId: 'maya', wholeRecording: false,
-          send: (_) async {
-        tries++;
-        return http.Response('{"detail":"unknown_person"}', 422);
-      });
-      expect(result, isA<ApiFailure<int>>());
-      expect(tries, 1);
-      expect(lastSpeakerSaveWasConnection, isFalse);
-    });
-
-    test('a connection that stays down is reported as one', () async {
-      final result = await assignRecordingSpeakers('c1', selections, personId: 'maya', wholeRecording: false,
-          send: (_) async => throw const SocketException('down'));
-      expect(result, isA<ApiFailure<int>>());
-      expect(lastSpeakerSaveWasConnection, isTrue);
-    });
-  });
+  }
 }

@@ -1,15 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/myna/myna_bee_key_store.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/services/devices/models.dart';
-import 'package:omi/services/devices/myna_keychain.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
 // Test vectors below were generated with Python's `cryptography` package
@@ -414,35 +411,9 @@ void main() {
       t.emit(DeviceTransportState.connected);
     }
 
-    late InMemoryMynaKeychain mynaKeychain;
-
     setUp(() {
       BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
       BeeDeviceConnection.encryptionStatus.value = const {};
-      mynaKeychain = InMemoryMynaKeychain();
-      MynaBeeKeyStore.backendForTesting = MynaInMemoryBeeSecureBackend();
-      MynaBeeKeyStore.mynaKeychainForTesting = mynaKeychain;
-    });
-
-    // Myna: a bracelet the Swift Myna app set up keeps its saved key, with no prompt.
-    test('Myna: uses the bare key Myna saved for this sealed bracelet, confirmed by its audio', () async {
-      mynaKeychain.items['bee.key.0102030405060708'] = Uint8List.fromList(vKey);
-      connectTo(_FakeBeeTransport(sealed: true));
-      expect(await run('0.6.1'), isTrue);
-      expect(transport.writes, [beeCmdGetSecureIds, beeCmdGetSessionNonce, beeCmdGetDeviceState]);
-      expect(status(), BeeEncryptionStatus.awaitingAudio);
-      expect(feed(vStreamPackets), vStreamFrames);
-      expect(status(), BeeEncryptionStatus.ready);
-      // Kept in this app's store from now on.
-      expect((await BeeKeyStore.load(id))!.bytes, vKey);
-    });
-
-    test('Myna: never uses a saved token issued for another bracelet', () async {
-      mynaKeychain.items['bee.token.default'] = Uint8List.fromList(vToken);
-      connectTo(_FakeBeeTransport(sealed: true, secureId: const [9, 9, 9, 9, 9, 9, 9, 9]));
-      expect(await run('0.6.1'), isTrue);
-      expect(status(), BeeEncryptionStatus.sealedNoKey);
-      expect(await BeeKeyStore.load(id), isNull);
     });
 
     test('installs the token on an unsealed bracelet, then subscribes', () async {

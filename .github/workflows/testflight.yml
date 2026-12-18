@@ -86,14 +86,30 @@ jobs:
       - name: Prepare the Flutter app
         working-directory: app
         run: |
+          set -euo pipefail
+          # Pure Omi app (PR #27791 with the Bee code), built the way Omi's own
+          # app/setup.sh builds its "mobile_beta" lane for a developer's own Apple
+          # team: Omi's committed Firebase client config (project based-hardware),
+          # Omi's API, and Omi's web sign-in. Only the bundle ID is ours.
+          bash scripts/install_release_firebase_config.sh
+          # Firebase checks the plist's BUNDLE_ID against the running app, so it
+          # carries our bundle ID, as setup.sh does for developer builds.
+          /usr/libexec/PlistBuddy -c "Set :BUNDLE_ID com.lightwave.myna" ios/Config/Prod/GoogleService-Info.plist
+          cp ios/Config/Prod/GoogleService-Info.plist ios/Runner/GoogleService-Info.plist
+          bash scripts/generate_ios_custom_config.sh ios/Config/Prod/GoogleService-Info.plist ios/Flutter
+          echo "APP_BUNDLE_IDENTIFIER=com.lightwave.myna" >> ios/Flutter/Custom.xcconfig
+          echo "AUTH_CALLBACK_SCHEME=omi-beta" >> ios/Flutter/Custom.xcconfig
+          cat ios/Flutter/Custom.xcconfig
+          printf 'API_BASE_URL=https://api.omiapi.com/\nUSE_WEB_AUTH=true\nUSE_AUTH_CUSTOM_TOKEN=true\n' > .env
+          cp .env.template .dev.env
+          scripts/validate_mobile_build_config.sh --flavor prod --profile mobile_beta
           flutter pub get
-          # No baked-in server: Myna uses the address its Myna Server pairing gives.
-          printf 'API_BASE_URL=\n' > .dev.env
-          printf 'API_BASE_URL=\n' > .env
           dart run build_runner build --delete-conflicting-outputs
+          scripts/validate_mobile_build_config.sh --flavor prod --profile mobile_beta --check-generated
           # Compiles Dart and writes the version into the Xcode project; the
-          # archive below signs it. 1.0 keeps the old Myna's version train.
+          # archive below signs it. 1.0 keeps the TestFlight app's version train.
           flutter build ios --release --flavor prod --no-codesign \
+            --dart-define=OMI_APP_PROFILE=mobile_beta \
             --build-name 1.0 --build-number "$BUILD_NUMBER"
 
       - name: Install the API key
@@ -141,67 +157,6 @@ jobs:
               exit 1
             }
           echo "Archived build $BUILD_NUMBER."
-
-      - name: Normalize embedded frameworks (arm64-only, matching min OS)
-        # Two App Store validation issues with the dynamic SPM binary frameworks
-        # Xcode embeds (onnxruntime, SherpaOnnxC, YbridOpus):
-        #   1. ITMS-90208 — a framework's Info.plist MinimumOSVersion is lower
-        #      than its binary actually supports.
-        #   2. A 32-bit (armv7) slice in an old framework (YbridOpus), which is
-        #      unsupported on modern iOS and clashes with the app's min OS.
-        # The app is arm64-only (iOS 26), so: thin every embedded framework
-        # binary to arm64, then set its declared MinimumOSVersion to the app's
-        # own minimum. -exportArchive re-signs afterwards, re-sealing the edits.
-        run: |
-          APP="$(ls -d "$RUNNER_TEMP/Myna.xcarchive/Products/Applications/"*.app | head -1)"
-          FWDIR="$APP/Frameworks"
-          if [ ! -d "$FWDIR" ]; then
-            echo "No Frameworks directory in the archive — nothing to normalize."
-            exit 0
-          fi
-          APP_MIN="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist" 2>/dev/null || echo 26.0)"
-          echo "App MinimumOSVersion: $APP_MIN"
-          fail=0
-          for fw in "$FWDIR"/*.framework; do
-            [ -d "$fw" ] || continue
-            name="$(basename "$fw" .framework)"
-            plist="$fw/Info.plist"
-            exe="$fw/$name"
-            [ -f "$plist" ] || continue
-            if [ -f "$exe" ]; then
-              archs="$(lipo -archs "$exe" 2>/dev/null || echo "")"
-              echo "$name.framework archs: $archs"
-              if printf ' %s ' "$archs" | grep -q ' arm64 '; then
-                for a in $archs; do
-                  if [ "$a" != arm64 ]; then
-                    lipo "$exe" -remove "$a" -output "$exe" 2>/dev/null || true
-                  fi
-                done
-                echo "  -> after thinning: $(lipo -archs "$exe" 2>/dev/null)"
-              fi
-            fi
-            cur="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist" 2>/dev/null || echo '(none)')"
-            /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $APP_MIN" "$plist" 2>/dev/null \
-              || /usr/libexec/PlistBuddy -c "Add :MinimumOSVersion string $APP_MIN" "$plist"
-            new="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist" 2>/dev/null)"
-            echo "$name.framework MinimumOSVersion: $cur -> $new"
-            [ "$new" = "$APP_MIN" ] || { echo "::error::Failed to set MinimumOSVersion for $name.framework"; fail=1; }
-          done
-          onx="$FWDIR/onnxruntime.framework"
-          if [ -d "$onx" ]; then
-            v="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$onx/Info.plist" 2>/dev/null)"
-            [ "$v" = "$APP_MIN" ] || { echo "::error::onnxruntime.framework MinimumOSVersion is '$v', expected $APP_MIN."; fail=1; }
-          fi
-          for fw in "$FWDIR"/*.framework; do
-            name="$(basename "$fw" .framework)"
-            exe="$fw/$name"
-            [ -f "$exe" ] || continue
-            if lipo -archs "$exe" 2>/dev/null | grep -Eqw 'armv7|armv7s|i386'; then
-              echo "::error::$name.framework still contains a 32-bit slice."
-              fail=1
-            fi
-          done
-          exit $fail
 
       - name: Export a signed .ipa (no upload)
         # destination=export produces an App Store-signed .ipa on disk and does

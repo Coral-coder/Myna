@@ -50,13 +50,17 @@ void main() {
   });
 
   group('mobile environment profiles', () {
-    test('local development uses a local server and does not allow production data', () {
+    test('local development is emulator-first and does not allow production data', () {
       expect(AppEnvironmentProfile.localDev.defaultApiBaseUrl, 'http://127.0.0.1:8000/');
+      expect(AppEnvironmentProfile.localDev.firebaseProjectId, 'demo-omi-local');
+      expect(AppEnvironmentProfile.localDev.usesFirebaseAuthEmulator, isTrue);
       expect(AppEnvironmentProfile.localDev.allowsProductionData, isFalse);
     });
 
-    test('mobile beta uses the dev serving plane', () {
+    test('mobile beta explicitly pairs production Firebase with the dev serving plane', () {
       expect(AppEnvironmentProfile.mobileBeta.defaultApiBaseUrl, 'https://api.omiapi.com/');
+      expect(AppEnvironmentProfile.mobileBeta.firebaseProjectId, 'based-hardware');
+      expect(AppEnvironmentProfile.mobileBeta.usesFirebaseAuthEmulator, isFalse);
       expect(AppEnvironmentProfile.mobileBeta.allowsProductionData, isTrue);
       expect(AppEnvironmentProfile.mobileBeta.authCallbackScheme, 'omi-beta');
     });
@@ -68,9 +72,19 @@ void main() {
       );
     });
 
-    test('local prod uses a developer-chosen backend', () {
+    test('local prod pairs production Firebase with a developer-chosen backend', () {
+      expect(AppEnvironmentProfile.localProd.firebaseProjectId, 'based-hardware');
+      expect(AppEnvironmentProfile.localProd.usesFirebaseAuthEmulator, isFalse);
       expect(AppEnvironmentProfile.localProd.allowsProductionData, isTrue);
       expect(AppEnvironmentProfile.localProd.authCallbackScheme, 'omi');
+    });
+
+    test('local profile rejects a production Firebase project', () {
+      expect(
+        () =>
+            Env.validateFirebaseProject(projectId: 'based-hardware', configuredProfile: AppEnvironmentProfile.localDev),
+        throwsStateError,
+      );
     });
 
     test('flavor defaults map to production and local profiles', () {
@@ -78,12 +92,14 @@ void main() {
       expect(AppEnvironmentProfile.forFlavor(productionFlavor: false), AppEnvironmentProfile.localDev);
     });
 
-    test('Myna release config carries no Google client id', () {
+    test('production iOS config keeps the production Google redirect client id', () {
       final prodConfig = File('ios/Flutter/prodRelease.xcconfig').readAsStringSync();
 
-      // Myna signs in by pairing with the Myna Server: no Google sign-in.
-      expect(prodConfig, isNot(contains('GOOGLE_REVERSE_CLIENT_ID=')));
-      expect(prodConfig, contains('BUNDLE_DISPLAY_NAME=Myna'));
+      expect(
+        prodConfig,
+        contains('GOOGLE_REVERSE_CLIENT_ID=com.googleusercontent.apps.208440318997-ukinsq3sijhcetkhr26ssqp1terbq7as'),
+      );
+      expect(prodConfig, isNot(contains('GOOGLE_REVERSE_CLIENT_ID=com.googleusercontent.apps.1031333818730-')));
     });
   });
 
@@ -114,13 +130,17 @@ void main() {
       );
     });
 
-    test('Myna release startup takes your own server, or none yet', () {
-      // Myna has no built-in server: any http(s) address is yours to choose,
-      // and an empty one means the app asks for it on first launch.
-      for (final endpoint in ['', 'https://myna.example.test/', 'http://192.168.1.20:8080/']) {
-        validateApplicationStartupRouting(environment: Environment.prod, configuredApiBaseUrl: endpoint);
-      }
-      for (final endpoint in ['ftp://myna.example.test/', 'not a url']) {
+    test('production startup rejects legacy Beta, dev, staging, and arbitrary endpoints', () {
+      for (final endpoint in [
+        'https://api-beta.omi.me/',
+        'https://api.omi.dev/',
+        'https://staging.example.test/',
+        'https://arbitrary.example.test/',
+        // Widening local_dev must not widen the production family. A tailnet
+        // is private to its owner, which is the whole reason local_dev takes
+        // one -- and the whole reason a shipped build must not.
+        'https://device.tailnet-abc123.ts.net/',
+      ]) {
         expect(
           () => validateApplicationStartupRouting(environment: Environment.prod, configuredApiBaseUrl: endpoint),
           throwsStateError,
@@ -253,8 +273,22 @@ void main() {
       mainSource.indexOf('validateApplicationStartupRouting();'),
       lessThan(mainSource.indexOf('ServiceManager.init()')),
     );
-    // Myna has no Firebase: nothing in startup may bring it back.
-    expect(mainSource, isNot(contains('firebase')));
-    expect(mainSource, isNot(contains('Firebase')));
+    // Same guarantee as before — the project id of the Firebase app main.dart ends
+    // up with is fed to Env.validateFirebaseProject — but the statement it used to
+    // name verbatim now lives in ensureFirebaseApp() (lib/startup_firebase.dart),
+    // which applies it to the freshly initialized app, the already-running native
+    // app, and the app adopted after [core/duplicate-app] alike. So this pins the
+    // wiring instead of one branch's text; that ensureFirebaseApp actually calls it
+    // on every one of those paths is asserted behaviorally in
+    // test/unit/startup_firebase_duplicate_app_test.dart.
+    expect(
+      mainSource,
+      matches(
+        RegExp(
+          r'projectIdOf:\s*\(app\)\s*=>\s*app\.options\.projectId,\s*'
+          r'validateProject:\s*\(projectId\)\s*=>\s*Env\.validateFirebaseProject\(projectId:\s*projectId\),',
+        ),
+      ),
+    );
   });
 }
