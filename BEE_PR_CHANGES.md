@@ -35,3 +35,15 @@ Each entry: what changed, why, and whether it belongs in the PR.
 - Why: Dart's HttpClient only reads proxy environment variables, which an iOS app doesn't have, so the fetch always connected directly and a debugging proxy never saw it. We need that traffic visible to debug the recovery 404s.
 - Not changed: the Bee-domain-only host check, no redirects, and certificate checks. There was no pinning to drop: the client already trusts the phone's own trusted roots plus Bee's CA.
 - Omi PR: not part of PR #27791. Without the flag nothing changes.
+
+### Bee discovery mirrors Myna's service-filtered scan (Dec 18)
+
+What: Omi's accessory discovery now surfaces a Bee bracelet that advertises its service with no name, the way Myna's scanner does.
+- Dart (`native_bluetooth_discoverer.dart`): the discovery callback kept only named advertisers, so a nameless peripheral was dropped before the device-type check ever ran. It now also keeps a nameless advertiser when a supported service UUID identifies it. Narrowly gated by the existing `_isSupportedPeripheral`, so unrelated nameless advertisers (headphones, watches) are still dropped.
+- Native iOS (`OmiBleManager.swift`): the discovery scan is unfiltered (`withServices: nil`), and iOS reports a 128-bit service UUID advertised only in its overflow area to a scan that filters on that UUID, not to an unfiltered one. Added a short Bee-service-filtered sweep (`03D5D5C4-...` and the 16-bit `D5C4`) interleaved into the discovery scan: 0.8 s of every 2 s. The unfiltered base scan keeps the rest of each cycle, so every other accessory still surfaces.
+
+Why: on a brand-new account with a just-reset bracelet there is no saved-reconnect target, so the unfiltered discovery scan is the only path, and it missed a reset Bee (no name, service in overflow). The saved-reconnect scan already filtered on the Bee service; discovery did not.
+
+Not changed: the saved-reconnect and presence-probe scans (already carried the Bee service). No other device's recognition rules changed.
+
+Untested: BLE discovery can't be exercised without the bracelet. Unit tests cover the Dart recognition change; the native sweep timing is unverified on hardware, and whether her Omi pendant still pairs through the interleaved scan needs a real check.
