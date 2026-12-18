@@ -9,6 +9,7 @@ import 'package:omi/services/devices/bee_test_login_store.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -82,6 +83,24 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   final _secret = TextEditingController();
   bool _fetching = false;
 
+  /// Test builds only: when on, the page behaves like a plain build for one
+  /// run. It skips the saved-login prefill and does not write the login back,
+  /// so a tester can see the first-run flow a PR user gets without losing their
+  /// own remembered login in the Keychain.
+  bool _freshUserView = false;
+
+  void _setFreshUserView(bool on) {
+    setState(() => _freshUserView = on);
+    if (on) {
+      _sessionToken.clear();
+      _passphrase.clear();
+      _proof.clear();
+      _secret.clear();
+    } else {
+      unawaited(_prefillTestLogin());
+    }
+  }
+
   /// Clears the clipboard a minute after Copy key, so the key doesn't stay
   /// readable by other apps.
   static const Duration clipboardClearDelay = Duration(minutes: 1);
@@ -101,7 +120,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   /// tester enters them once. Only blank fields are filled, so nothing typed is
   /// overwritten. Off a test build this is a no-op.
   Future<void> _prefillTestLogin() async {
-    if (!BeeTestLoginStore.enabled) return;
+    if (!BeeTestLoginStore.enabled || _freshUserView) return;
     final login = await BeeTestLoginStore.load();
     if (!mounted) return;
     setState(() {
@@ -132,18 +151,29 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     setState(() => _fetching = true);
     // Test builds remember the login so it needn't be re-entered each build.
     // Saved before the fetch, so it persists even when the fetch then fails
-    // (e.g. recovery not found). A no-op off a test build.
-    await BeeTestLoginStore.save(
-      sessionToken: _sessionToken.text,
-      passphrase: _passphrase.text,
-      proof: _proof.text,
-      secret: _secret.text,
-    );
+    // (e.g. recovery not found). A no-op off a test build, and skipped in the
+    // fresh-user view so viewing the first-run flow never touches the login.
+    if (!_freshUserView) {
+      await BeeTestLoginStore.save(
+        sessionToken: _sessionToken.text,
+        passphrase: _passphrase.text,
+        proof: _proof.text,
+        secret: _secret.text,
+      );
+    }
     try {
       await fetch();
-      // A test build keeps the fields so the login stays entered; otherwise
-      // clear these secrets once they are no longer needed.
-      if (!BeeTestLoginStore.enabled) {
+      // The firmware only takes the token at the start of a connect's handshake,
+      // so install it on the live link now instead of waiting for the bracelet
+      // to drop and reconnect on its own. The key is already saved, so the next
+      // connect installs it anyway if this live install can't run.
+      try {
+        final connection = ServiceManager.instance().device.connectionFor(_deviceId);
+        if (connection is BeeDeviceConnection) await connection.reinstallKeyNow();
+      } catch (_) {}
+      // A test build keeps the fields so the login stays entered; a plain build
+      // or the fresh-user view clears these secrets once they're no longer used.
+      if (!BeeTestLoginStore.enabled || _freshUserView) {
         _sessionToken.clear();
         _passphrase.clear();
         _proof.clear();
@@ -354,6 +384,18 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
             const SizedBox(height: OmiSpacing.xs),
             Text(l10n.beeAudioKeyFetchBody),
             const SizedBox(height: OmiSpacing.md),
+            if (BeeTestLoginStore.enabled)
+              Padding(
+                padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Fresh user view'),
+                  subtitle: const Text('Skip the saved login for one fetch, to see the first-run flow. Your saved login is kept.'),
+                  value: _freshUserView,
+                  onChanged: _fetching ? null : _setFreshUserView,
+                ),
+              ),
             if (!connected)
               Padding(
                 padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
