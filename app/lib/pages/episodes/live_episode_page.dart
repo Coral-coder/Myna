@@ -736,7 +736,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
 
   Widget _liveTagChip(BuildContext context, String length) {
     final l10n = context.l10n;
-    final label = [l10n.live, if (length.isNotEmpty) length].join(' · ');
+    final label = context.read<CaptureProvider?>()?.beeNoAudioStatusLine ??
+        [l10n.live, if (length.isNotEmpty) length].join(' · ');
     return Semantics(
       label: label,
       excludeSemantics: true,
@@ -879,7 +880,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
             episode?.startedAt ?? now.subtract(EpisodePresentation.elapsed(null, provider, now, anchor: anchor));
         // Named from the transcript's own speaker resolution, so the header and the lines agree.
         final participants = _participantsMemo(provider, people);
-        final title = (episode?.title ?? '').trim().isEmpty ? l10n.episodeListeningNow : episode!.title;
+        final beeNoAudio = provider.beeNoAudioStatusLine;
+        final title = beeNoAudio ?? ((episode?.title ?? '').trim().isEmpty ? l10n.episodeListeningNow : episode!.title);
         final namesOthers = participants.length > (provider.segments.any((s) => s.isUser) ? 1 : 0);
         final meta = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
         final names = namesOthers ? participants.join(', ') : '';
@@ -893,9 +895,10 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               const SizedBox(height: OmiSpacing.xs),
               // One calm line, "Listening · 1h 36m · since 9:21 AM", ellipsized rather than wrapped.
               CaptureStateAnnouncement(
-                message: listening
-                    ? l10n.episodeListeningNow
-                    : captureStateLabel(l10n, EpisodePresentation.displayState(provider)),
+                message: beeNoAudio ??
+                    (listening
+                        ? l10n.episodeListeningNow
+                        : captureStateLabel(l10n, EpisodePresentation.displayState(provider))),
                 child: Row(
                   children: [
                     Flexible(
@@ -907,9 +910,10 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                             l10n,
                           );
                           return Text(
-                            listening
-                                ? '${l10n.listening} · $length'
-                                : captureStateLabel(l10n, EpisodePresentation.displayState(provider)),
+                            beeNoAudio ??
+                                (listening
+                                    ? '${l10n.listening} · $length'
+                                    : captureStateLabel(l10n, EpisodePresentation.displayState(provider))),
                             key: const Key('live_episode_status'),
                             semanticsLabel: listening
                                 ? (episode == null ? l10n.episodeCaptureFor : l10n.episodeLiveFor)(length)
@@ -1154,7 +1158,7 @@ class _V3LiveTitle extends StatelessWidget {
       key: const Key('live_page_v3_title'),
       padding: padded ? const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8) : EdgeInsets.zero,
       child: Text(
-        title.isEmpty ? context.l10n.listening : title,
+        context.read<CaptureProvider?>()?.beeNoAudioStatusLine ?? (title.isEmpty ? context.l10n.listening : title),
         // In the conversation layout "Listening" stands in for a title, in the ink the conversation
         // page gives its empty title field, so the word does not change colour at the hand-over.
         style: OmiType.title1.copyWith(

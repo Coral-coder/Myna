@@ -713,6 +713,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             connectedDevice: connected,
             listening: connected != null && deviceStreaming && !devicePaused,
             paused: connected != null && deviceStreaming && devicePaused,
+            // A Bee with no valid key is connected but not listening: the pill says so.
+            noAudioStatusLine: connected != null && deviceStreaming && !devicePaused ? capture.beeNoAudioStatusLine : null,
           ),
           const SizedBox(height: OmiSpacing.xl),
           _liveSections(
@@ -932,7 +934,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
     final connecting = deviceStreaming && !pendantFailed && !pendantVerified;
     return DeviceRightNowGroup(
       liveTitle: noAudio
-          ? l10n.captureNoAudioFromPendant
+          ? (capture?.beeNoAudioStatusLine ?? l10n.captureNoAudioFromPendant)
           : live == null
               ? null
               : (live.title.isEmpty ? l10n.episodeListeningNow : live.title),

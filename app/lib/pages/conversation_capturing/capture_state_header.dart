@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'package:provider/provider.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -58,6 +60,9 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
           ),
         ),
     };
+    // A Bee with no valid key is not listening: name that instead of the state.
+    final beeNoAudio = context.read<CaptureProvider?>()?.beeNoAudioStatusLine;
+    String stateText() => beeNoAudio ?? captureStateLabel(context.l10n, state, bufferingFor: bufferingFor);
     return AppBar(
       automaticallyImplyLeading: false,
       backgroundColor: OmiColors.surface0,
@@ -76,9 +81,8 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
                   Flexible(
                     child: Text(
                       sourceLabel == null
-                          ? captureStateLabel(context.l10n, state, bufferingFor: bufferingFor)
-                          : context.l10n.captureStatusWithSource(
-                              captureStateLabel(context.l10n, state, bufferingFor: bufferingFor), sourceLabel!),
+                          ? stateText()
+                          : context.l10n.captureStatusWithSource(stateText(), sourceLabel!),
                       style: sourceLabel == null ? OmiType.headline : OmiType.headline.copyWith(height: 1.15),
                       maxLines: sourceLabel == null ? 1 : 2,
                       overflow: TextOverflow.ellipsis,

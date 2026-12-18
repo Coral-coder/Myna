@@ -163,13 +163,16 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     }
     try {
       await fetch();
-      // The firmware only takes the token at the start of a connect's handshake,
-      // so install it on the live link now instead of waiting for the bracelet
-      // to drop and reconnect on its own. The key is already saved, so the next
-      // connect installs it anyway if this live install can't run.
+      // The firmware only takes the token at the start of a connect's handshake.
+      // Reconnect the bracelet now so the handshake installs the freshly saved
+      // key and audio starts, instead of waiting for the link to drop and
+      // reconnect on its own (which took a couple of natural reconnects, tens of
+      // seconds). This works whether or not the link is up right now, unlike a
+      // live-link re-run which no-ops when the bracelet has already dropped. The
+      // key is saved regardless, so the next connect still installs it if this
+      // reconnect can't run.
       try {
-        final connection = ServiceManager.instance().device.connectionFor(_deviceId);
-        if (connection is BeeDeviceConnection) await connection.reinstallKeyNow();
+        await ServiceManager.instance().device.recoverConnection(_deviceId, shouldRetry: () => true);
       } catch (_) {}
       // A test build keeps the fields so the login stays entered; a plain build
       // or the fresh-user view clears these secrets once they're no longer used.

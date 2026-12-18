@@ -74,6 +74,9 @@ class BeeKeyPrompt {
     try {
       final open = await showDialog<bool>(
         context: context,
+        // Never close on its own: a tap outside or the scrim must not dismiss it.
+        // The only way out without a key is its own "Not now" button.
+        barrierDismissible: false,
         builder: (dialogContext) {
           final l10n = dialogContext.l10n;
           final missing = keyMissing.contains(status);

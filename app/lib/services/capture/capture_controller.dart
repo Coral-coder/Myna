@@ -1458,6 +1458,27 @@ class CaptureController extends ChangeNotifier
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.actionable ?? false;
   }
 
+  /// A plain-words status line for a Bee bracelet that is the live source but is
+  /// not delivering decodable audio, so no screen, row or tile reads as
+  /// listening when it is not. Null when audio is decoding (ready), when the
+  /// firmware has no encryption (plain AAC), or when the live source isn't a
+  /// Bee, so callers keep their normal Listening/Live label. The no-key wording
+  /// also tells the user outright that there is no valid key.
+  String? get beeNoAudioStatusLine {
+    if (_recordingDevice?.type != DeviceType.bee) return null;
+    final status = _beeCaptureStatus;
+    if (BeeDeviceConnection.beeCaptureVerified(status)) return null;
+    return BeeDeviceConnection.beeCaptureActionRequired(status)
+        ? 'Not listening, no audio, no key'
+        : 'Not listening, no audio yet';
+  }
+
+  /// Whether the live Bee source has no valid key in and decoding (no key, or a
+  /// wrong/undecodable key). Drives the plain "no valid key" message.
+  bool get beeNoValidKey =>
+      _recordingDevice?.type == DeviceType.bee &&
+      BeeDeviceConnection.beeCaptureActionRequired(_beeCaptureStatus);
+
   /// A reader's Reconnect from a capture surface (Live Activity, Home, the
   /// device page): one disconnect-and-reconnect of the recording pendant
   /// through the shared managed path — the same recovery the wedge monitor's

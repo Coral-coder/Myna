@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/pages/episodes/episode_page.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
@@ -73,7 +74,10 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
     return l10n.discardedConversationTitle(OmiDuration.compact(seconds, l10n));
   }
   final title = conversation.structured.title.decodeString;
-  if (awaitsLiveTitle(conversation, title: title)) return l10n.listening;
+  // A live capture from a Bee with no valid key is not listening: say so instead.
+  if (awaitsLiveTitle(conversation, title: title)) {
+    return context.read<CaptureProvider?>()?.beeNoAudioStatusLine ?? l10n.listening;
+  }
   // A recording still transcribing or being written up, with no name yet, is titled by when it started
   // and how long it is; its status line says the step. The server's "Transcribing…" stand-in is no name.
   final step = homeTileState(conversation);
@@ -748,6 +752,12 @@ class _ConversationListItemState extends State<ConversationListItem> {
           builder: (context) {
             Widget line(BuildContext context, String duration) {
               final conversation = widget.conversation;
+              // A Bee with no valid key is not listening, whatever the live state.
+              final beeNoAudio = context.read<CaptureProvider?>()?.beeNoAudioStatusLine;
+              if (beeNoAudio != null) {
+                return Text(beeNoAudio,
+                    key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+              }
               if (widget.fromHomeLiveSlot && !conversation.isLocked) {
                 final latest = conversation.transcriptSegments.reversed
                     .map((segment) => segment.text.trim())

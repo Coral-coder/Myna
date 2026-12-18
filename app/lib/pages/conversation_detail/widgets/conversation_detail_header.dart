@@ -19,6 +19,7 @@ import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.d
 import 'package:omi/pages/conversation_detail/widgets/conversation_entity_chips.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
 import 'package:omi/pages/conversations/widgets/move_to_folder_sheet.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -140,7 +141,7 @@ class ConversationDetailHeader extends StatelessWidget {
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
-              ? context.l10n.listening
+              ? (context.read<CaptureProvider?>()?.beeNoAudioStatusLine ?? context.l10n.listening)
               : transcriptFallbackTitle(conversation) ??
                   recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
@@ -157,7 +158,8 @@ class ConversationDetailHeader extends StatelessWidget {
         conversation.v3?.tileState == ConversationTileState.live;
     if (live) {
       Widget tag(BuildContext context, String duration) {
-        final label = [context.l10n.live, if (duration.isNotEmpty) duration].join(' · ');
+        final label = context.read<CaptureProvider?>()?.beeNoAudioStatusLine ??
+            [context.l10n.live, if (duration.isNotEmpty) duration].join(' · ');
         return Semantics(
           label: label,
           excludeSemantics: true,

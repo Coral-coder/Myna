@@ -15,6 +15,7 @@ class DevicePageHeader extends StatelessWidget {
     required this.connectedDevice,
     this.listening = false,
     this.paused = false,
+    this.noAudioStatusLine,
   });
 
   final BtDevice? pairedDevice;
@@ -24,18 +25,27 @@ class DevicePageHeader extends StatelessWidget {
   final bool listening;
   final bool paused;
 
+  /// Set when the connected device is streaming but not delivering decodable
+  /// audio (a Bee with no valid key): the pill says this plain-words line
+  /// instead of "Listening · Connected", so the header never reads as listening
+  /// when it is not.
+  final String? noAudioStatusLine;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final isConnected = connectedDevice != null;
-    final stateColor = isConnected && !paused ? OmiColors.success : OmiColors.textSecondary;
+    final noAudio = isConnected && noAudioStatusLine != null;
+    final stateColor = !isConnected || noAudio || paused ? OmiColors.textSecondary : OmiColors.success;
     final stateLabel = !isConnected
         ? l10n.disconnected
-        : listening
-            ? '${l10n.listening} · ${l10n.connected}'
-            : paused
-                ? '${l10n.paused} · ${l10n.connected}'
-                : l10n.connected;
+        : noAudio
+            ? noAudioStatusLine!
+            : listening
+                ? '${l10n.listening} · ${l10n.connected}'
+                : paused
+                    ? '${l10n.paused} · ${l10n.connected}'
+                    : l10n.connected;
     return Column(
       children: [
         Semantics(

@@ -3,7 +3,9 @@ import 'package:flutter/semantics.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:provider/provider.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/ui/ui.dart';
@@ -64,8 +66,10 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
     }
     // The emoji of a row whose title and emoji are already fixed; [_shown] still follows the real state.
     final tileState = ConversationStateTile.showsEmojiEarly(conversation, state) ? ConversationTileState.done : state;
+    // A live capture from a Bee with no valid key is not listening: say so.
+    final beeNoAudio = context.read<CaptureProvider?>()?.beeNoAudioStatusLine;
     final (Widget child, String? label) = switch (tileState) {
-      ConversationTileState.live => (const QuietLiveMark(key: Key('conversation_tile_live')), l10n.live),
+      ConversationTileState.live => (const QuietLiveMark(key: Key('conversation_tile_live')), beeNoAudio ?? l10n.live),
       ConversationTileState.transcribing => (
           const QuietSpinner(key: Key('conversation_tile_transcribing'), size: OmiSpinnerSize.small),
           l10n.homeStepTranscribing,

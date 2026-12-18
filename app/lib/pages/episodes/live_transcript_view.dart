@@ -817,6 +817,10 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
   }) {
     if (!provider.pendantCaptureVerified) return '';
     if (provider.localSttFailure != null) return context.l10n.transcriptionUnavailableRecordingSaved;
+    // A Bee with no valid key sends no decodable audio, so no transcript is
+    // coming: say that plainly rather than "Listening, transcript will appear".
+    final beeNoAudio = provider.beeNoAudioStatusLine;
+    if (beeNoAudio != null) return beeNoAudio;
     if (usage.isOutOfCredits && !provider.transcribingOnPhoneAtCap && !provider.transcribingOnPhone) {
       return context.l10n.transcriptionUnavailableRecordingSaved;
     }

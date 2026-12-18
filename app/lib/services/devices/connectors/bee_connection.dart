@@ -474,20 +474,6 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     _resetSession();
   }
 
-  /// Re-run the encryption handshake on the live link right now. The key only
-  /// installs (0xC018) at the start of a connect's handshake, so a token fetched
-  /// on the key page while the bracelet is already connected would otherwise sit
-  /// unused until the link drops and native reconnects on its own (a couple of
-  /// natural reconnects, tens of seconds). The key page calls this after it
-  /// saves a token so the install, nonce and audio happen at once. A no-op when
-  /// the bracelet isn't connected or a connect is already in flight; the next
-  /// connect's handshake installs the key then.
-  Future<void> reinstallKeyNow() async {
-    if (_inConnect || status != DeviceConnectionState.connected) return;
-    _trace('reinstall_key_requested');
-    await _finishSetup(connectionEpoch);
-  }
-
   /// Test hook: install a key and nonce as if the handshake had finished.
   @visibleForTesting
   void debugSetEncryptedSession(List<int> key, List<int> nonce) {

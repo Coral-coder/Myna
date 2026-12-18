@@ -125,7 +125,9 @@ class _CaptureRow extends StatelessWidget {
         subtitle: l10n.connected,
       );
     }
-    final title = copy.status;
+    // A Bee with no valid key is not listening, whatever the capture state says.
+    final beeNoAudio = capture.beeNoAudioStatusLine;
+    final title = beeNoAudio ?? copy.status;
 
     final canShowPreview = source != 'phone' &&
         snap.deviceType == DeviceType.omi &&
@@ -198,7 +200,7 @@ class _CaptureRow extends StatelessWidget {
     };
 
     return CaptureStateAnnouncement(
-      message: captureStateLabel(l10n, state),
+      message: beeNoAudio ?? captureStateLabel(l10n, state),
       child: HomeRowShell(
         key: const Key('home_live_row'),
         tile: HomeRowTile(outline: noAudio ? OmiColors.warning : null, child: dot),
