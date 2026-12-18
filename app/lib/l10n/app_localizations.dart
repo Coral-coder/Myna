@@ -30639,6 +30639,24 @@ abstract class AppLocalizations {
   /// **'Connection history unavailable'**
   String get diagnosticsHistoryUnavailable;
 
+  /// Title of the pop-up shown when a connected Bee bracelet's audio can't be read because the phone has no working key.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee key missing'**
+  String get beeKeyMissingTitle;
+
+  /// Short how-to under the reason in the Bee key missing pop-up.
+  ///
+  /// In en, this message translates to:
+  /// **'No audio will come through until the key is added. To get it, open the key page and paste your Bee session token (the x-bee-token from a Bee app request) and your recovery passphrase, then tap Fetch key. If you already have the key, paste it there instead.'**
+  String get beeKeyMissingHowTo;
+
+  /// Button in the Bee key missing pop-up that opens the Bee audio key page.
+  ///
+  /// In en, this message translates to:
+  /// **'Get key'**
+  String get beeKeyMissingGetKey;
+
   /// Title of the settings row and page where the user manages the audio decryption key for a Bee bracelet (a wearable recorder).
   ///
   /// In en, this message translates to:

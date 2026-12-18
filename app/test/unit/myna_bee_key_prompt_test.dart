@@ -27,4 +27,12 @@ void main() {
       expect(BeeKeyPrompt.blocking.contains(s), stopsAudio, reason: s.name);
     }
   });
+
+  test('the key statuses all stop audio', () {
+    for (final s in BeeKeyPrompt.keyMissing) {
+      expect(BeeKeyPrompt.blocking.contains(s), isTrue, reason: s.name);
+    }
+    expect(BeeKeyPrompt.keyMissing, contains(BeeEncryptionStatus.needsFullToken));
+    expect(BeeKeyPrompt.keyMissing, contains(BeeEncryptionStatus.sealedNoKey));
+  });
 }

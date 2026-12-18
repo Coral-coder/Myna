@@ -17331,6 +17331,16 @@ class AppLocalizationsKo extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => '연결 기록을 사용할 수 없음';
 
   @override
+  String get beeKeyMissingTitle => 'Bee key missing';
+
+  @override
+  String get beeKeyMissingHowTo =>
+      'No audio will come through until the key is added. To get it, open the key page and paste your Bee session token (the x-bee-token from a Bee app request) and your recovery passphrase, then tap Fetch key. If you already have the key, paste it there instead.';
+
+  @override
+  String get beeKeyMissingGetKey => 'Get key';
+
+  @override
   String get beeAudioKeyTitle => 'Bee 오디오 키';
 
   @override

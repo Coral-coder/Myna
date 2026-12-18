@@ -27,6 +27,15 @@ class BeeKeyPrompt {
     BeeEncryptionStatus.opusNotSupported,
   };
 
+  /// Statuses where the phone has no key that works for this bracelet. These
+  /// get the "key missing" title and the how-to.
+  static const Set<BeeEncryptionStatus> keyMissing = {
+    BeeEncryptionStatus.sealedNoKey,
+    BeeEncryptionStatus.needsFullToken,
+    BeeEncryptionStatus.wrongDevice,
+    BeeEncryptionStatus.keyDoesNotDecrypt,
+  };
+
   static bool _started = false;
   static Map<String, BeeEncryptionStatus> _last = const {};
   static bool _showing = false;
@@ -67,12 +76,19 @@ class BeeKeyPrompt {
         context: context,
         builder: (dialogContext) {
           final l10n = dialogContext.l10n;
+          final missing = keyMissing.contains(status);
+          final reason = beeEncryptionStatusText(l10n, status);
           return AlertDialog(
-            title: Text(l10n.beeAudioKeyTitle),
-            content: Text(beeEncryptionStatusText(l10n, status)),
+            title: Text(missing ? l10n.beeKeyMissingTitle : l10n.beeAudioKeyTitle),
+            content: SingleChildScrollView(
+              child: Text(missing ? '$reason\n\n${l10n.beeKeyMissingHowTo}' : reason),
+            ),
             actions: [
               TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: Text(l10n.notNow)),
-              TextButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: Text(l10n.open)),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(missing ? l10n.beeKeyMissingGetKey : l10n.open),
+              ),
             ],
           );
         },
