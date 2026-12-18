@@ -22,3 +22,10 @@ Each entry: what changed, why, and whether it belongs in the PR.
 
 ## Myna-only (not for the PR)
 - Reads a key Myna already saved on the phone (Myna keychain bridge).
+
+## Build workflow only (not part of the Omi PR)
+
+### Signing keeps one certificate and never revokes (Dec 18)
+- What: `.github/scripts/manual_signing.py` and `testflight.yml` on this branch. Setup reuses the CI's own distribution certificate, whose private key is kept encrypted with the App Store Connect key in the Actions cache. It makes a new one only when none is kept or Apple no longer lists it. Cleanup deletes the build's profiles and keychain and never revokes or deletes a certificate.
+- Why: the first version made a one-off certificate every run and revoked it at the end. Each revoke made Apple email that a distribution certificate was revoked (runs 50216831396 and 50223095548, certificates CGWV7AJ86Y and JGQ2NW2J45). Only the runs' own certificates were revoked.
+- Not in the Omi PR: this file and workflow are Myna's own build setup.

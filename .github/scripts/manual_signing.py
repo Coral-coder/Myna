@@ -5,19 +5,28 @@ Xcode's provisioning (-allowProvisioningUpdates) fails with "Authentication
 failed" for this project, while the same App Store Connect key works against
 the public API. So this script does the signing setup through the API:
 
-  setup    make a one-off Apple Distribution certificate (key stays on the
-           runner), App Store profiles for the app, widget and watch app,
-           install them, switch those three targets to manual signing, trim
-           each target's entitlements to what its profile grants (printing
-           every change), and write ExportOptions.plist.
-  cleanup  revoke that certificate and delete those profiles. Builds already
-           uploaded to TestFlight are not affected by the revoke.
+  setup    reuse the CI's own Apple Distribution certificate (its private
+           key is kept encrypted with the App Store Connect key in the
+           Actions cache), making one only when no usable one is kept; make
+           App Store profiles for the app, widget and watch app, install
+           them, switch those three targets to manual signing, trim each
+           target's entitlements to what its profile grants (printing every
+           change), and write ExportOptions.plist.
+  cleanup  delete those profiles and the keychain. It never revokes or
+           deletes any certificate.
+
+Why no revoke (Dec 18): the first version made a one-off certificate every
+run and revoked it at the end, and each revoke made Apple email the owner
+that a distribution certificate was revoked. Nothing here may revoke or
+delete a certificate; the only certificate call that changes anything is the
+one POST below, made only when no kept certificate can be used.
 """
-import base64, glob, json, os, plistlib, re, subprocess, sys, time, urllib.error, urllib.request
+import base64, glob, hashlib, json, os, plistlib, re, subprocess, sys, time, urllib.error, urllib.request
 
 API = "https://api.appstoreconnect.apple.com"
 TMP = os.environ["RUNNER_TEMP"]
 STATE = os.path.join(TMP, "manual_signing_state.json")
+KEPT = os.path.join(TMP, "dist-cert", "dist.enc")  # restored/saved by actions/cache
 BUNDLE = "com.lightwave.myna"
 TARGETS = {"Runner": BUNDLE, "BatteryWidget": BUNDLE + ".widget", "omiWatchApp": BUNDLE + ".watchapp"}
 PBX = "app/ios/Runner.xcodeproj/project.pbxproj"
@@ -93,27 +102,92 @@ def target_configs(pbx):
     return out
 
 
+def cache_pass():
+    # The App Store Connect key is a secret only this workflow has, so it
+    # encrypts the kept private key.
+    return hashlib.sha256(os.environ["ASC_KEY"].strip().encode()).hexdigest()
+
+
+def kept_certificate(key_out):
+    """(id, certificateContent) of the kept certificate if Apple still lists it
+    as a valid distribution certificate; writes its private key to key_out."""
+    if not os.path.exists(KEPT):
+        print("No kept distribution certificate in the cache")
+        return None, None
+    env = dict(os.environ, MS_PASS=cache_pass())
+    dec = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-md", "sha256",
+                          "-in", KEPT, "-pass", "env:MS_PASS"], capture_output=True, env=env)
+    if dec.returncode != 0:
+        print("The kept distribution certificate could not be decrypted")
+        return None, None
+    kept = json.loads(dec.stdout)
+    st, body = call("GET", "/v1/certificates/" + kept["id"])
+    if st != 200:
+        print("Kept certificate", kept["id"], "is no longer listed (%s)" % st)
+        return None, None
+    a = body["data"]["attributes"]
+    exp = a.get("expirationDate") or ""
+    if a.get("certificateType") != "DISTRIBUTION" or (exp and exp[:10] <= time.strftime("%Y-%m-%d", time.gmtime(time.time() + 86400))):
+        print("Kept certificate", kept["id"], "is not a usable distribution certificate")
+        return None, None
+    fd = os.open(key_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(kept["key"])
+    return kept["id"], a["certificateContent"]
+
+
+def keep_certificate(cert_id, key_path):
+    os.makedirs(os.path.dirname(KEPT), exist_ok=True)
+    env = dict(os.environ, MS_PASS=cache_pass())
+    payload = json.dumps({"id": cert_id, "key": open(key_path).read()}).encode()
+    run("openssl", "enc", "-aes-256-cbc", "-md", "sha256", "-salt",
+        "-out", KEPT, "-pass", "env:MS_PASS", input=payload, env=env)
+
+
+def can_keep():
+    """Round-trip a dummy through the same encryption before Apple is asked
+    for a certificate, so one is never made that can't be kept."""
+    env = dict(os.environ, MS_PASS=cache_pass())
+    enc = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-md", "sha256", "-salt", "-pass", "env:MS_PASS"],
+                         input=b"check", capture_output=True, env=env)
+    dec = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-md", "sha256", "-pass", "env:MS_PASS"],
+                         input=enc.stdout, capture_output=True, env=env)
+    return enc.returncode == 0 and dec.returncode == 0 and dec.stdout == b"check"
+
+
 def setup():
     team = os.environ["TEAM_ID"]
     build = os.environ.get("BUILD_NUMBER", "0")
     state = {"profiles": []}
 
-    # 1. One-off Apple Distribution certificate; its private key never leaves the runner.
+    # 1. The CI's own Apple Distribution certificate, reused across runs.
     key = os.path.join(TMP, "ms_dist_key.pem")
-    csr = os.path.join(TMP, "ms_dist.csr")
-    run("openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", csr,
-        "-subj", "/CN=Myna CI/O=" + team, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    csr_text = open(csr).read()
-    st, body = call("POST", "/v1/certificates", {"data": {"type": "certificates", "attributes": {
-        "certificateType": "DISTRIBUTION", "csrContent": csr_text}}})
-    if st != 201:
-        sys.exit("::error::Apple refused a new distribution certificate (%s): %s" % (st, body))
-    cert_id = body["data"]["id"]
-    state["certificate"] = cert_id
+    cert_id, cer_b64 = kept_certificate(key)
+    if not cert_id:
+        if not can_keep():
+            sys.exit("::error::openssl can't encrypt the certificate key here, so no certificate was made")
+        csr = os.path.join(TMP, "ms_dist.csr")
+        run("openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", csr,
+            "-subj", "/CN=Myna CI/O=" + team, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        csr_text = open(csr).read()
+        os.remove(csr)
+        st, body = call("POST", "/v1/certificates", {"data": {"type": "certificates", "attributes": {
+            "certificateType": "DISTRIBUTION", "csrContent": csr_text}}})
+        if st != 201:
+            sys.exit("::error::Apple refused a new distribution certificate (%s): %s" % (st, body))
+        cert_id = body["data"]["id"]
+        cer_b64 = body["data"]["attributes"]["certificateContent"]
+        keep_certificate(cert_id, key)
+        print("Made distribution certificate", cert_id, "(kept for later runs, never revoked)")
+        out = os.environ.get("GITHUB_OUTPUT")
+        if out:
+            open(out, "a").write("new_cert=%s\n" % cert_id)
+    else:
+        print("Reusing distribution certificate", cert_id)
+    state["certificate_used"] = cert_id
     json.dump(state, open(STATE, "w"))
     cer = os.path.join(TMP, "ms_dist.cer")
-    open(cer, "wb").write(base64.b64decode(body["data"]["attributes"]["certificateContent"]))
-    print("Made distribution certificate", cert_id)
+    open(cer, "wb").write(base64.b64decode(cer_b64))
 
     kc = os.path.join(TMP, "ms_signing.keychain-db")
     kcpw = os.urandom(18).hex()
@@ -130,8 +204,7 @@ def setup():
         stdout=subprocess.DEVNULL)
     current = subprocess.run(["security", "list-keychains", "-d", "user"], capture_output=True, text=True).stdout
     run("security", "list-keychains", "-d", "user", "-s", kc, *[k.strip().strip('"') for k in current.split()])
-    for f in (key, csr):
-        os.remove(f)
+    os.remove(key)
     state["keychain"] = kc
     json.dump(state, open(STATE, "w"))
     ident = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning", kc],
@@ -224,9 +297,6 @@ def cleanup():
     for pid in state.get("profiles", []):
         st, _ = call("DELETE", "/v1/profiles/" + pid)
         print("delete profile", pid, "->", st)
-    if state.get("certificate"):
-        st, _ = call("DELETE", "/v1/certificates/" + state["certificate"])
-        print("revoke certificate", state["certificate"], "->", st)
     if state.get("keychain"):
         subprocess.run(["security", "delete-keychain", state["keychain"]])
     os.remove(STATE)

@@ -204,10 +204,29 @@ jobs:
           echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           security find-identity -v -p codesigning "$KEYCHAIN"
 
+      # The CI keeps one distribution certificate and reuses it; it never
+      # revokes or deletes a certificate (each revoke made Apple email a
+      # "certificate revoked" notice). Its private key is kept encrypted
+      # with the App Store Connect key in this cache.
+      - name: Restore the kept distribution certificate
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/dist-cert
+          key: myna-dist-cert-latest
+          restore-keys: myna-dist-cert-
+
       - name: Set up signing through the App Store Connect API
+        id: signing
         # Xcode's own account access fails ("Authentication failed") for this
         # project, so the certificate and profiles come from the API instead.
         run: python3 .github/scripts/manual_signing.py setup
+
+      - name: Keep a newly made distribution certificate for later runs
+        if: always() && steps.signing.outputs.new_cert != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/dist-cert
+          key: myna-dist-cert-${{ steps.signing.outputs.new_cert }}
 
       - name: Archive
         run: |
@@ -308,7 +327,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Revoke the one-off certificate and profiles
+      - name: Delete the build's profiles (certificates are never revoked)
         if: always()
         run: python3 .github/scripts/manual_signing.py cleanup || true
 
