@@ -9,7 +9,6 @@ import 'package:omi/services/devices/bee_test_login_store.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
-import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -163,17 +162,12 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     }
     try {
       await fetch();
-      // The firmware only takes the token at the start of a connect's handshake.
-      // Reconnect the bracelet now so the handshake installs the freshly saved
-      // key and audio starts, instead of waiting for the link to drop and
-      // reconnect on its own (which took a couple of natural reconnects, tens of
-      // seconds). This works whether or not the link is up right now, unlike a
-      // live-link re-run which no-ops when the bracelet has already dropped. The
-      // key is saved regardless, so the next connect still installs it if this
-      // reconnect can't run.
-      try {
-        await ServiceManager.instance().device.recoverConnection(_deviceId, shouldRetry: () => true);
-      } catch (_) {}
+      // The firmware only takes the token at the start of a connect's handshake,
+      // so the freshly saved key installs on the bracelet's next connect. We do
+      // NOT force a disconnect here: tearing the link down and cold-reconnecting
+      // left a bracelet paired through the iOS accessory picker unable to come
+      // back. The key is saved, so the next connect installs it, as it did
+      // before the forced reconnect was tried.
       // A test build keeps the fields so the login stays entered; a plain build
       // or the fresh-user view clears these secrets once they're no longer used.
       if (!BeeTestLoginStore.enabled || _freshUserView) {
