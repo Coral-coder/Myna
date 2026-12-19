@@ -9,6 +9,7 @@ import 'package:omi/services/devices/bee_test_login_store.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -162,12 +163,19 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     }
     try {
       await fetch();
-      // The firmware only takes the token at the start of a connect's handshake,
-      // so the freshly saved key installs on the bracelet's next connect. We do
-      // NOT force a disconnect here: tearing the link down and cold-reconnecting
-      // left a bracelet paired through the iOS accessory picker unable to come
-      // back. The key is saved, so the next connect installs it, as it did
-      // before the forced reconnect was tried.
+      // Install the freshly saved key on the live link so audio starts now, not
+      // only on the bracelet's next connect. This reruns the handshake on the
+      // existing connection; it never disconnects the band or drops its
+      // transport (a forced reconnect did, and left a bracelet paired through
+      // the iOS accessory picker unable to come back). When the link is down it
+      // is a no-op and the next connect installs the saved key, like a plain
+      // build, so no path can leave the band stuck off.
+      final connection = ServiceManager.instance().device.connectionFor(_deviceId);
+      if (connection is BeeDeviceConnection) {
+        try {
+          await connection.installKeyOnLiveLink();
+        } catch (_) {}
+      }
       // A test build keeps the fields so the login stays entered; a plain build
       // or the fresh-user view clears these secrets once they're no longer used.
       if (!BeeTestLoginStore.enabled || _freshUserView) {
