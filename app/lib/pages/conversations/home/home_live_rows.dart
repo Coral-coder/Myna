@@ -126,7 +126,7 @@ class _CaptureRow extends StatelessWidget {
       );
     }
     // A Bee with no valid key is not listening, whatever the capture state says.
-    final beeNoAudio = capture.beeNoAudioStatusLine;
+    final beeNoAudio = beeNoAudioStatusLine(capture);
     final title = beeNoAudio ?? copy.status;
 
     final canShowPreview = source != 'phone' &&

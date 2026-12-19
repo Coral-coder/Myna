@@ -61,7 +61,7 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
         ),
     };
     // A Bee with no valid key is not listening: name that instead of the state.
-    final beeNoAudio = context.read<CaptureProvider?>()?.beeNoAudioStatusLine;
+    final beeNoAudio = beeNoAudioStatusLine(context.read<CaptureProvider?>());
     String stateText() => beeNoAudio ?? captureStateLabel(context.l10n, state, bufferingFor: bufferingFor);
     return AppBar(
       automaticallyImplyLeading: false,

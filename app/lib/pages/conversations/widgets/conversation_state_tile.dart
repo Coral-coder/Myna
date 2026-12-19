@@ -67,7 +67,7 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
     // The emoji of a row whose title and emoji are already fixed; [_shown] still follows the real state.
     final tileState = ConversationStateTile.showsEmojiEarly(conversation, state) ? ConversationTileState.done : state;
     // A live capture from a Bee with no valid key is not listening: say so.
-    final beeNoAudio = context.read<CaptureProvider?>()?.beeNoAudioStatusLine;
+    final beeNoAudio = beeNoAudioStatusLine(context.read<CaptureProvider?>());
     final (Widget child, String? label) = switch (tileState) {
       ConversationTileState.live => (const QuietLiveMark(key: Key('conversation_tile_live')), beeNoAudio ?? l10n.live),
       ConversationTileState.transcribing => (

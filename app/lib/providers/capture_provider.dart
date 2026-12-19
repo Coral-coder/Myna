@@ -1,8 +1,37 @@
 import 'dart:async';
 
 import 'package:omi/services/capture/capture_controller.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/utils/logger.dart';
+
+/// A plain-words capture status for a Bee bracelet that is the live source but
+/// is not delivering decodable audio, so no screen, row or tile reads as
+/// listening when it is not, and the user is told outright there is no valid
+/// key. Null when audio is decoding (ready), when the firmware has no
+/// encryption (plain AAC), or when the live source isn't a Bee, so callers keep
+/// their normal Listening/Live label. A free function, not a provider member,
+/// so it reads only the existing [CaptureController.recordingDevice] and the
+/// bracelet's encryption status: adding it as an interface getter would break
+/// every CaptureProvider test double.
+String? beeNoAudioStatusLine(CaptureController? capture) {
+  if (capture == null) return null;
+  final BtDevice? device;
+  try {
+    device = capture.recordingDevice;
+  } on NoSuchMethodError {
+    // Tolerate partial capture fakes in tests; the real provider always has a
+    // recording device. A status read must never crash a render.
+    return null;
+  }
+  if (device == null || device.type != DeviceType.bee) return null;
+  final status = BeeDeviceConnection.encryptionStatus.value[device.id];
+  if (BeeDeviceConnection.beeCaptureVerified(status)) return null;
+  return BeeDeviceConnection.beeCaptureActionRequired(status)
+      ? 'Not listening, no audio, no key'
+      : 'Not listening, no audio yet';
+}
 
 class CaptureProvider extends CaptureController {
   CaptureProvider({

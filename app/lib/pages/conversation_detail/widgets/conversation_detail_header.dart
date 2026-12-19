@@ -141,7 +141,7 @@ class ConversationDetailHeader extends StatelessWidget {
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
-              ? (context.read<CaptureProvider?>()?.beeNoAudioStatusLine ?? context.l10n.listening)
+              ? (beeNoAudioStatusLine(context.read<CaptureProvider?>()) ?? context.l10n.listening)
               : transcriptFallbackTitle(conversation) ??
                   recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
@@ -158,7 +158,7 @@ class ConversationDetailHeader extends StatelessWidget {
         conversation.v3?.tileState == ConversationTileState.live;
     if (live) {
       Widget tag(BuildContext context, String duration) {
-        final label = context.read<CaptureProvider?>()?.beeNoAudioStatusLine ??
+        final label = beeNoAudioStatusLine(context.read<CaptureProvider?>()) ??
             [context.l10n.live, if (duration.isNotEmpty) duration].join(' · ');
         return Semantics(
           label: label,

@@ -76,7 +76,7 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
   final title = conversation.structured.title.decodeString;
   // A live capture from a Bee with no valid key is not listening: say so instead.
   if (awaitsLiveTitle(conversation, title: title)) {
-    return context.read<CaptureProvider?>()?.beeNoAudioStatusLine ?? l10n.listening;
+    return beeNoAudioStatusLine(context.read<CaptureProvider?>()) ?? l10n.listening;
   }
   // A recording still transcribing or being written up, with no name yet, is titled by when it started
   // and how long it is; its status line says the step. The server's "Transcribing…" stand-in is no name.
@@ -753,7 +753,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
             Widget line(BuildContext context, String duration) {
               final conversation = widget.conversation;
               // A Bee with no valid key is not listening, whatever the live state.
-              final beeNoAudio = context.read<CaptureProvider?>()?.beeNoAudioStatusLine;
+              final beeNoAudio = beeNoAudioStatusLine(context.read<CaptureProvider?>());
               if (beeNoAudio != null) {
                 return Text(beeNoAudio,
                     key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
